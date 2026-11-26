@@ -1,0 +1,28 @@
+{
+  "name": "@sipki-tech/antigravity-deep-research",
+  "version": "0.1.0",
+  "description": "Evidence-first multi-agent deep research plugin for Google Antigravity (agy 1.5.18+) with parallel scouts, Red-Team verifier, editorial writer, and zero-dependency citation CLI.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "research-cli": "./plugins/antigravity-deep-research/scripts/research-cli.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": "https://github.com/sipki-tech/antigravity-deep-research",
+  "keywords": [
+    "antigravity",
+    "deep-research",
+    "research",
+    "fact-checking",
+    "citations",
+    "subagents",
+    "adr"
+  ],
+  "author": "sipki-tech",
+  "license": "MIT"
+}

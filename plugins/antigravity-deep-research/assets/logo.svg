@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Deep Research plugin icon">
+  <defs>
+    <linearGradient id="bg" x1="24" y1="24" x2="232" y2="232" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#11192B"/>
+      <stop offset="100%" stop-color="#090D16"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="56" y1="56" x2="200" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#4285F4"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="48" y1="70" x2="208" y2="186" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0.45"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Square safe-padded card (~10% transparent margin) -->
+  <rect x="24" y="24" width="208" height="208" rx="46" fill="url(#bg)"/>
+  <rect x="25" y="25" width="206" height="206" rx="45" fill="none" stroke="#334155" stroke-opacity="0.65" stroke-width="2"/>
+
+  <!-- Subtle radial scan grid -->
+  <circle cx="118" cy="118" r="62" fill="none" stroke="#38BDF8" stroke-opacity="0.16" stroke-width="1.5" stroke-dasharray="4 6"/>
+  <ellipse cx="128" cy="128" rx="82" ry="34" transform="rotate(-28 128 128)" fill="none" stroke="url(#ring)" stroke-width="2.5"/>
+
+  <!-- Precision research lens -->
+  <circle cx="116" cy="116" r="42" fill="#0F172A" fill-opacity="0.88" stroke="url(#accent)" stroke-width="7"/>
+  <!-- Crosshair + evidence checkmark prism inside lens -->
+  <line x1="116" y1="84" x2="116" y2="94" stroke="#38BDF8" stroke-opacity="0.65" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="84" y1="116" x2="94" y2="116" stroke="#38BDF8" stroke-opacity="0.65" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M98 118 L111 131 L137 101" fill="none" stroke="#F8FAFC" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Handle -->
+  <line x1="147" y1="147" x2="184" y2="184" stroke="url(#accent)" stroke-width="12" stroke-linecap="round"/>
+  <line x1="147" y1="147" x2="184" y2="184" stroke="#E0F2FE" stroke-opacity="0.35" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Satellite scout nodes -->
+  <circle cx="182" cy="76" r="7" fill="#38BDF8"/>
+  <circle cx="72" cy="176" r="5" fill="#818CF8"/>
+</svg>

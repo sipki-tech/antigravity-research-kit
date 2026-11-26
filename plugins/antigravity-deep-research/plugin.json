@@ -1,0 +1,30 @@
+{
+  "name": "antigravity-deep-research",
+  "displayName": "Deep Research",
+  "version": "0.1.0",
+  "description": "Local multi-agent deep research for Antigravity with parallel scouts, Red-Team verifier, editorial writer, and zero-dep citation CLI.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "sipki-tech",
+    "url": "https://github.com/sipki-tech"
+  },
+  "homepage": "https://github.com/sipki-tech/antigravity-deep-research",
+  "repository": "https://github.com/sipki-tech/antigravity-deep-research",
+  "license": "MIT",
+  "keywords": [
+    "antigravity",
+    "deep-research",
+    "research",
+    "fact-checking",
+    "citations",
+    "due-diligence",
+    "subagents",
+    "adr"
+  ],
+  "category": "Productivity",
+  "suggestedPrompts": [
+    "/deep-research Analyze the current state of WebAssembly component-model adoption in production (standard depth)",
+    "/research-compare Compare Valkey, Redis, and Dragonfly for a high-throughput caching tier and write an ADR",
+    "/research-verify Audit reports/my-report.md for dead links, grounding redirects, and counter-evidence"
+  ]
+}
