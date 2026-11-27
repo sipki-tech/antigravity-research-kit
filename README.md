@@ -10,7 +10,7 @@
   <a href="https://antigravity.google"><img alt="Google Antigravity 1.5.18+" src="https://img.shields.io/badge/Google%20Antigravity-agy%201.5.18%2B-4285F4?style=flat-square&logo=google&logoColor=white" /></a>
   <img alt="Surfaces: CLI · App · IDE · Cloud" src="https://img.shields.io/badge/Surfaces-CLI%20%C2%B7%20App%20%C2%B7%20IDE%20%C2%B7%20Cloud-6366F1?style=flat-square" />
   <a href="https://github.com/sipki-tech/antigravity-research-kit/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/sipki-tech/antigravity-research-kit/ci.yml?style=flat-square&label=CI" /></a>
-  <img alt="Node >= 20" src="https://img.shields.io/badge/Node-%3E%3D20-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
+  <img alt="Node.js 20+" src="https://img.shields.io/badge/Node-%3E%3D20-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
   <img alt="0 dependencies" src="https://img.shields.io/badge/dependencies-0-0EA5E9?style=flat-square" />
   <img alt="0 API keys required" src="https://img.shields.io/badge/API%20keys-0%20required-10B981?style=flat-square" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-475569?style=flat-square" /></a>
