@@ -1,17 +1,15 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Deep Research icon" width="96" height="96" />
+  <img src="assets/logo.svg" alt="Research Kit icon" width="96" height="96" />
 </p>
 
-# Deep Research (`antigravity-deep-research`)
+# Research Kit (`antigravity-research-kit`)
 
 Evidence-first local multi-agent deep research for **Google Antigravity (`agy 1.5.18+`)**. Works out of the box with **zero API keys**, **zero npm dependencies**, **zero global hooks**, and **zero always-on rules**.
 
 ## Install
 
 ```bash
-agy plugin install plugins/antigravity-deep-research
-# or once published:
-agy plugin install https://github.com/sipki-tech/antigravity-deep-research
+agy plugin install https://github.com/sipki-tech/antigravity-research-kit
 ```
 
 ## Commands & Skills
@@ -31,7 +29,7 @@ agy plugin install https://github.com/sipki-tech/antigravity-deep-research
 ## Bundled CLI (optional shell alias)
 
 ```bash
-alias research-cli='node ~/.gemini/config/plugins/antigravity-deep-research/scripts/research-cli.mjs'
+alias research-cli='node ~/.gemini/config/plugins/antigravity-research-kit/scripts/research-cli.mjs'
 # Optional: store all research_notes/ and reports/ in a central folder instead of cwd
 export DEEP_RESEARCH_DIR="$HOME/Research"
 research-cli init "Valkey vs Redis 2026"

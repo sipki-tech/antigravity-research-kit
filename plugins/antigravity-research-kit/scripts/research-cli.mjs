@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Zero-dependency CLI for antigravity-deep-research (Node >= 20).
+// Zero-dependency CLI for antigravity-research-kit (Node >= 20).
 import { realpathSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";

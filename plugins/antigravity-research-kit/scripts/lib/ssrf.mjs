@@ -228,6 +228,15 @@ export function isGroundingRedirect(rawUrl) {
   }
 }
 
+const GOOGLE_LOCALE_HOSTS = new Set([
+  "docs.cloud.google.com",
+  "cloud.google.com",
+  "developers.google.com",
+  "support.google.com",
+  "firebase.google.com",
+  "ai.google.dev",
+]);
+
 export function normalizeUrl(rawUrl) {
   try {
     const u = new URL(rawUrl);
@@ -240,6 +249,8 @@ export function normalizeUrl(rawUrl) {
     for (const k of keys) {
       const lower = k.toLowerCase();
       if (lower.startsWith("utm_") || TRACKING_PARAMS.has(lower)) {
+        u.searchParams.delete(k);
+      } else if (lower === "hl" && GOOGLE_LOCALE_HOSTS.has(u.hostname)) {
         u.searchParams.delete(k);
       }
     }

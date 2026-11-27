@@ -4,7 +4,7 @@ import {
   decodeHtmlEntities,
   detectBlockReason,
   extractHtmlDocument,
-} from "../plugins/antigravity-deep-research/scripts/lib/html.mjs";
+} from "../plugins/antigravity-research-kit/scripts/lib/html.mjs";
 
 test("decodeHtmlEntities decodes named, decimal, and hex entities safely", () => {
   assert.equal(decodeHtmlEntities("AT&amp;T &mdash; &#x201C;hello&#8221; &lt;ok&gt;"), "AT&T — “hello” <ok>");

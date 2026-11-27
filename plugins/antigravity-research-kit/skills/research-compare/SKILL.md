@@ -18,7 +18,7 @@ Produce a reproducible, evidence-backed technical comparison and Architecture De
 
 ## Locate Bundled CLI
 
-Derive `<PLUGIN_ROOT>` from this skill's path (three levels up from `skills/research-compare/SKILL.md`), falling back to `~/.gemini/config/plugins/antigravity-deep-research` or `.agents/plugins/antigravity-deep-research`. Set `<CLI> = <PLUGIN_ROOT>/scripts/research-cli.mjs`.
+Derive `<PLUGIN_ROOT>` from this skill's path (three levels up from `skills/research-compare/SKILL.md`), falling back to `~/.gemini/config/plugins/antigravity-research-kit` or `.agents/plugins/antigravity-research-kit`. Set `<CLI> = <PLUGIN_ROOT>/scripts/research-cli.mjs`.
 
 ## Instructions
 

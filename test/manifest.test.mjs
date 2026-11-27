@@ -6,15 +6,15 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PLUGIN_DIR = join(REPO_ROOT, "plugins", "antigravity-deep-research");
+const PLUGIN_DIR = join(REPO_ROOT, "plugins", "antigravity-research-kit");
 
 test("plugin.json is strict flat JSON with required Marketplace metadata and no TODOs", () => {
   const raw = readFileSync(join(PLUGIN_DIR, "plugin.json"), "utf8");
   assert.doesNotMatch(raw, /\bTODO\b/i);
   const manifest = JSON.parse(raw);
 
-  assert.equal(manifest.name, "antigravity-deep-research");
-  assert.equal(manifest.displayName, "Deep Research");
+  assert.equal(manifest.name, "antigravity-research-kit");
+  assert.equal(manifest.displayName, "Research Kit");
   assert.ok(!/^antigravity\b/i.test(manifest.displayName));
   assert.match(manifest.version, /^\d+\.\d+\.\d+/);
   assert.equal(manifest.logo, "assets/logo.svg");

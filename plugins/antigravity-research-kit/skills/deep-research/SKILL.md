@@ -23,7 +23,7 @@ Keep your own context clean: **never conduct web research or write report prose 
 
 ## Locate Bundled CLI
 
-Derive `<PLUGIN_ROOT>` from this skill's path (three levels up from `skills/deep-research/SKILL.md`), falling back to `~/.gemini/config/plugins/antigravity-deep-research` or `.agents/plugins/antigravity-deep-research`. Set:
+Derive `<PLUGIN_ROOT>` from this skill's path (three levels up from `skills/deep-research/SKILL.md`), falling back to `~/.gemini/config/plugins/antigravity-research-kit` or `.agents/plugins/antigravity-research-kit`. Set:
 
 ```text
 <CLI> = <PLUGIN_ROOT>/scripts/research-cli.mjs

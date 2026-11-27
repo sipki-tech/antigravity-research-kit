@@ -3,7 +3,7 @@ import { assertSafeUrl, isGroundingRedirect, normalizeUrl } from "./ssrf.mjs";
 import { extractHtmlDocument } from "./html.mjs";
 
 export const DEFAULT_USER_AGENT =
-  "antigravity-deep-research/0.1.0 (+https://github.com/sipki-tech/antigravity-deep-research)";
+  "antigravity-research-kit/0.1.0 (+https://github.com/sipki-tech/antigravity-research-kit)";
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const SENSITIVE_REDIRECT_HEADERS = new Set(["authorization", "cookie", "proxy-authorization"]);

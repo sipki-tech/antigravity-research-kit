@@ -4,13 +4,13 @@ import {
   fetchPage,
   resolveUrl,
   safeFetchWithRedirects,
-} from "../plugins/antigravity-deep-research/scripts/lib/fetch.mjs";
+} from "../plugins/antigravity-research-kit/scripts/lib/fetch.mjs";
 import {
   assertSafeUrl,
   isGroundingRedirect,
   isPrivateIp,
   normalizeUrl,
-} from "../plugins/antigravity-deep-research/scripts/lib/ssrf.mjs";
+} from "../plugins/antigravity-research-kit/scripts/lib/ssrf.mjs";
 
 const PUBLIC_LOOKUP = async () => [{ address: "93.184.216.34", family: 4 }];
 
@@ -103,6 +103,14 @@ test("isGroundingRedirect and normalizeUrl handle Google redirect URLs and track
   assert.equal(
     normalizeUrl("HTTPS://Example.ORG:443/docs/page/?utm_source=x&id=42&fbclid=abc#sec"),
     "https://example.org/docs/page?id=42",
+  );
+  assert.equal(
+    normalizeUrl("https://docs.cloud.google.com/memorystore/docs/valkey/supported-versions?hl=ja"),
+    "https://docs.cloud.google.com/memorystore/docs/valkey/supported-versions",
+  );
+  assert.equal(
+    normalizeUrl("https://other.example.org/search?hl=en&q=valkey"),
+    "https://other.example.org/search?hl=en&q=valkey",
   );
 });
 

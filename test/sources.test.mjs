@@ -8,7 +8,7 @@ import {
   sourceNpm,
   sourcePypi,
   sourceRss,
-} from "../plugins/antigravity-deep-research/scripts/lib/sources.mjs";
+} from "../plugins/antigravity-research-kit/scripts/lib/sources.mjs";
 
 const PUBLIC_LOOKUP = async () => [{ address: "93.184.216.34", family: 4 }];
 

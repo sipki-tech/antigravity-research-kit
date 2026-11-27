@@ -1,6 +1,6 @@
 {
-  "name": "antigravity-deep-research",
-  "displayName": "Deep Research",
+  "name": "antigravity-research-kit",
+  "displayName": "Research Kit",
   "version": "0.1.0",
   "description": "Local multi-agent deep research for Antigravity with parallel scouts, Red-Team verifier, editorial writer, and zero-dep citation CLI.",
   "logo": "assets/logo.svg",
@@ -8,8 +8,8 @@
     "name": "sipki-tech",
     "url": "https://github.com/sipki-tech"
   },
-  "homepage": "https://github.com/sipki-tech/antigravity-deep-research",
-  "repository": "https://github.com/sipki-tech/antigravity-deep-research",
+  "homepage": "https://github.com/sipki-tech/antigravity-research-kit",
+  "repository": "https://github.com/sipki-tech/antigravity-research-kit",
   "license": "MIT",
   "keywords": [
     "antigravity",

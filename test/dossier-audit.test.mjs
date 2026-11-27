@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { auditReport, extractMarkdownLinks } from "../plugins/antigravity-deep-research/scripts/lib/audit.mjs";
-import { initDossier, listDossiers, sanitizeTitle } from "../plugins/antigravity-deep-research/scripts/lib/dossier.mjs";
+import { auditReport, extractMarkdownLinks } from "../plugins/antigravity-research-kit/scripts/lib/audit.mjs";
+import { initDossier, listDossiers, sanitizeTitle } from "../plugins/antigravity-research-kit/scripts/lib/dossier.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const CLI_PATH = join(REPO_ROOT, "plugins", "antigravity-deep-research", "scripts", "research-cli.mjs");
+const CLI_PATH = join(REPO_ROOT, "plugins", "antigravity-research-kit", "scripts", "research-cli.mjs");
 const PUBLIC_LOOKUP = async () => [{ address: "93.184.216.34", family: 4 }];
 
 test("sanitizeTitle preserves Unicode titles and blocks path traversal", () => {
