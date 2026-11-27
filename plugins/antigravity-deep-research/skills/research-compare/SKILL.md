@@ -27,7 +27,7 @@ Derive `<PLUGIN_ROOT>` from this skill's path (three levels up from `skills/rese
    - Candidate options (2–5 technologies/tools/patterns)
    - Primary workload / scale / team constraints
    - Evaluation criteria (e.g., latency, operational burden, maintenance health, license, lock-in, cost)
-3. **Initialize dossier** (`node "<CLI>" list --dir . --json` → `node "<CLI>" init "<title>" --dir . --json`) and publish `update_steps`.
+3. **Initialize dossier** (`node "<CLI>" list --json` → `node "<CLI>" init "<title>" --json`; pass `--dir <path>` only if the user requested a specific directory) and publish `update_steps`.
 4. **Mandate hard primary metrics in MECE scout decomposition:**
    - Assign **one `research-scout` per candidate option** (for 2–4 candidates) OR split by **hard metrics + architecture + production pitfalls + benchmarks** (for 5+ candidates).
    - Every scout prompt MUST pass `<CLI>` and instruct running exact zero-key CLI collectors where applicable:

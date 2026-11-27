@@ -38,10 +38,10 @@ Pass the exact absolute `<CLI>` path to every `research-scout` and `research-ver
    - **Depth:** `quick` (1–2 scouts → writer → `audit`), `standard` *(default: 3–4 scouts → writer → `audit --check-urls`)*, `deep` (4–6 scouts → `research-verifier` → writer → `audit --check-urls`), or `hybrid` *(optional: if the user requests Gemini managed Deep Research alongside local primary sources and `gemini-api` is configured per the `gemini-api-cli` skill, launch a background Deep Research run in parallel with local scouts and cross-check both via `research-verifier`; if `gemini-api` is unavailable or unconfigured, fall back cleanly to `deep` mode and note that to the user)*.
    - **Profile:** pick from `references/profiles.md` (`narrative` default, `comparison-adr`, `market-brief`, `strategic-decision`).
 3. **Inspect prior research & initialize dossier:**
-   - Run `node "<CLI>" list --dir . --json` to detect earlier research in `research_notes/` and `reports/`.
+   - Run `node "<CLI>" list --json` to detect earlier research in `research_notes/` and `reports/` (defaults to `$DEEP_RESEARCH_DIR` if set, otherwise cwd; pass `--dir <path>` only if the user requested a specific folder).
    - Choose a concise, specific title in the user's language (3–6 words, `<= 50` chars, sentence case, Unicode letters allowed, no path punctuation).
    - If extending/updating an earlier topic, pick a distinct title naming what changed (never reuse or overwrite an existing folder), note the prior report & notes paths for the writer, and decompose **only the delta** for scouts.
-   - Run `node "<CLI>" init "<title>" --dir . --json` to create `research_notes/<title>/` and `reports/`.
+   - Run `node "<CLI>" init "<title>" --json` to create `research_notes/<title>/` and `reports/`.
 4. **Track progress cleanly:** call `update_steps` with 4–6 plain user-facing steps (e.g., `"Investigate key research angles"`, `"Verify citations and counter-evidence"`, `"Synthesize final report"` — avoid internal subagent jargon).
 5. **Decompose MECE & launch parallel scouts in ONE turn:**
    - Split into mutually exclusive, collectively exhaustive angles: `1` (focused factual), `3` (standard angles), `4` (evaluation criteria), `5` (regions/entities/domains), `6+` (broad comparative matrix). Default to **3** when in doubt.

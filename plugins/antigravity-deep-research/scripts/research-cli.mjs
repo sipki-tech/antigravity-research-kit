@@ -30,9 +30,10 @@ const HELP = `usage: research-cli <command> [args] [options]
 Commands:
   init <title> [--dir <path>] [--allow-existing] [--json]
       Create non-destructive research_notes/<title>/ and reports/ and list prior dossiers.
+      Base directory defaults to $DEEP_RESEARCH_DIR if set, otherwise cwd.
 
   list [--dir <path>] [--json]
-      List existing research dossiers and reports in <path> (default: cwd).
+      List existing research dossiers and reports ($DEEP_RESEARCH_DIR or cwd by default).
 
   resolve <url...> [--json]
       Unwrap Google grounding redirects and resolve canonical URLs (SSRF-safe).
@@ -136,7 +137,7 @@ export async function main(argv = process.argv.slice(2)) {
         process.stderr.write("usage: research-cli init <title> [--dir <path>] [--allow-existing] [--json]\n");
         return 2;
       }
-      const res = initDossier(values.dir || process.cwd(), title, {
+      const res = initDossier(values.dir, title, {
         allowExisting: values["allow-existing"],
       });
       if (values.json) printJson(res);
@@ -150,7 +151,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
 
     if (cmd === "list") {
-      const res = listDossiers(values.dir || process.cwd());
+      const res = listDossiers(values.dir);
       if (values.json) printJson(res);
       else if (res.dossiers.length === 0) {
         process.stdout.write(`No existing dossiers in ${res.baseDir}\n`);

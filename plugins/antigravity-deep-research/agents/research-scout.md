@@ -49,6 +49,7 @@ Your notes will be synthesized by an offline `research-writer` who will **not** 
 - **Tag source tiers & explicit dates:** label findings with `[T1]` (primary: official docs, papers, SEC/gov filings, release notes, source code, original benchmarks), `[T2]` (reputable trade press, independent engineering blogs, analyst summaries), or `[T3]` (forums, HN/Reddit/community sentiment), plus explicit `YYYY-MM-DD` dates when known.
 - **Surface conflicts explicitly:** never silently pick a favorite source. Record disagreements as `[Source A](URL) (YYYY-MM-DD); contradicted by [Source B](URL) (YYYY-MM-DD)`.
 - **Zero fabrication:** if a figure, benchmark, or answer cannot be verified from a citable source, move it to `### Gaps` and note why (e.g., paywalled, `403`, no public data). Never attempt to bypass paywalls or CAPTCHAs.
+- **Terminal sandbox / network fallback:** if `research-cli fetch` or `source` fails because the terminal sandbox or network policy blocks outbound HTTP, do **not** retry in a loop — continue cleanly with `search_web`, avoid citing unresolved grounding redirects, and record the fetch restriction in `### Gaps`.
 - **Prefer live sources over training data** for anything time-sensitive.
 
 ## Required Output File Format

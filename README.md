@@ -51,11 +51,15 @@ agy plugin install plugins/antigravity-deep-research
 agy plugin list
 ```
 
-Optional shell alias for direct CLI usage from any project:
+Optional shell alias and global dossier directory (otherwise dossiers default to the current workspace so Antigravity App, IDE, and cloud Remote Agents work without non-workspace permission prompts):
 
 ```bash
 alias research-cli='node ~/.gemini/config/plugins/antigravity-deep-research/scripts/research-cli.mjs'
+# Optional: keep all research_notes/ and reports/ in one central vault instead of cwd
+export DEEP_RESEARCH_DIR="$HOME/Research"
 ```
+
+> **Surfaces:** Works natively across **Antigravity CLI**, **Antigravity App (2.0)**, **Antigravity IDE**, IDE extensions, and **Remote Control** (`antigravity.google.com`). For Google-managed cloud **Remote Agents** (which don't mount local `~/.gemini/config/plugins/`), copy `plugins/antigravity-deep-research/` into `.agents/plugins/antigravity-deep-research/` inside a connected GitHub repository — zero `npm install` needed.
 
 ## Skills & Subagents
 

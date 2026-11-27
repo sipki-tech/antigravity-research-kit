@@ -32,8 +32,10 @@ agy plugin install https://github.com/sipki-tech/antigravity-deep-research
 
 ```bash
 alias research-cli='node ~/.gemini/config/plugins/antigravity-deep-research/scripts/research-cli.mjs'
-research-cli init "Valkey vs Redis 2026" --dir .
-research-cli list --dir .
+# Optional: store all research_notes/ and reports/ in a central folder instead of cwd
+export DEEP_RESEARCH_DIR="$HOME/Research"
+research-cli init "Valkey vs Redis 2026"
+research-cli list
 research-cli resolve "https://vertexaisearch.cloud.google.com/grounding-api-redirect/..."
 research-cli fetch https://example.org
 research-cli source github owner/repo

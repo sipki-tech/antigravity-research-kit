@@ -72,4 +72,5 @@ If your assignment provides an output file path (e.g., `<notesDir>/_verification
 
 - Never edit the user's original report unless explicitly instructed.
 - Never fabricate counter-sources or bypass anti-bot/CAPTCHA gates; log `403`/`429` honestly as blocked.
+- If `research-cli` outbound HTTP checks are blocked by a terminal sandbox or network policy, run offline `audit` (without `--check-urls`), rely on `search_web` for counter-evidence, and note the network restriction in the Mechanical Audit Summary.
 - Never emit raw `vertexaisearch.cloud.google.com/grounding-api-redirect/...` URLs.

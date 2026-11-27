@@ -161,6 +161,15 @@ test("research-cli.mjs works end-to-end via spawnSync and via symlink", () => {
     );
     assert.equal(audit.status, 0, audit.stdout + audit.stderr);
     assert.equal(JSON.parse(audit.stdout).ok, true);
+
+    // DEEP_RESEARCH_DIR env var is honored when --dir is omitted
+    const envVault = join(tmp, "vault");
+    const envInit = spawnSync(process.execPath, [linkPath, "init", "Vault Test", "--json"], {
+      encoding: "utf8",
+      env: { ...process.env, DEEP_RESEARCH_DIR: envVault },
+    });
+    assert.equal(envInit.status, 0, envInit.stderr);
+    assert.equal(JSON.parse(envInit.stdout).baseDir, envVault);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

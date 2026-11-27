@@ -43,8 +43,15 @@ function isFile(p) {
   }
 }
 
-export function listDossiers(baseDir = process.cwd()) {
-  const root = resolve(baseDir);
+export function resolveDefaultBaseDir(explicitDir, env = process.env) {
+  if (explicitDir && String(explicitDir).trim()) return resolve(String(explicitDir).trim());
+  const fromEnv = env?.DEEP_RESEARCH_DIR && String(env.DEEP_RESEARCH_DIR).trim();
+  if (fromEnv) return resolve(fromEnv);
+  return resolve(process.cwd());
+}
+
+export function listDossiers(baseDir, { env = process.env } = {}) {
+  const root = resolveDefaultBaseDir(baseDir, env);
   const notesRoot = join(root, "research_notes");
   const reportsRoot = join(root, "reports");
   const byTitle = new Map();
@@ -95,10 +102,10 @@ export function listDossiers(baseDir = process.cwd()) {
   };
 }
 
-export function initDossier(baseDir, rawTitle, { allowExisting = false } = {}) {
-  const root = resolve(baseDir || process.cwd());
+export function initDossier(baseDir, rawTitle, { allowExisting = false, env = process.env } = {}) {
+  const root = resolveDefaultBaseDir(baseDir, env);
   const { title, warnings } = sanitizeTitle(rawTitle);
-  const existing = listDossiers(root);
+  const existing = listDossiers(root, { env });
 
   const notesDir = join(root, "research_notes", title);
   const reportsDir = join(root, "reports");
