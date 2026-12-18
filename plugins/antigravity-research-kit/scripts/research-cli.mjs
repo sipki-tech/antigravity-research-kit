@@ -44,7 +44,7 @@ Commands:
   source <github|arxiv|hn|npm|pypi|rss> <target> [--search] [--limit <n>] [--sort relevance|submitted] [--after YYYY-MM-DD]
       Fetch structured primary-source JSON with zero API keys.
 
-  audit <report.md> [--notes <dir>]... [--prior <file-or-dir>]... [--check-urls] [--strict] [--json]
+  audit <report.md> [--notes <dir>]... [--prior <file-or-dir>]... [--check-urls] [--concurrency <n>] [--per-host <n>] [--retries <n>] [--host-delay <ms>] [--strict] [--json]
       Deterministic citation gate: detects grounding redirects, fabricated URLs, and dead links.
 `;
 
@@ -75,7 +75,7 @@ function formatAuditText(res) {
   const lines = [
     `audit: ${res.reportPath}`,
     `links: ${s.totalLinks} total, ${s.uniqueExternalUrls} unique external URLs`,
-    `checks: grounding_redirects=${s.groundingRedirects} uncited_in_notes=${s.uncitedInNotes} dead_links=${s.liveDead} blocked_checks=${s.liveBlocked}`,
+    `checks: grounding_redirects=${s.groundingRedirects} uncited_in_notes=${s.uncitedInNotes} dead_links=${s.liveDead} blocked_checks=${s.liveBlocked} transient_checks=${s.liveTransient ?? 0}`,
   ];
   for (const e of res.errors) lines.push(`FAIL  [${e.code}] ${e.message}`);
   for (const w of res.warnings) lines.push(`WARN  [${w.code}] ${w.message}`);
@@ -108,6 +108,10 @@ export async function main(argv = process.argv.slice(2)) {
         notes: { type: "string", multiple: true },
         prior: { type: "string", multiple: true },
         "check-urls": { type: "boolean", default: false },
+        concurrency: { type: "string" },
+        "per-host": { type: "string" },
+        retries: { type: "string" },
+        "host-delay": { type: "string" },
         strict: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -127,6 +131,12 @@ export async function main(argv = process.argv.slice(2)) {
     if (v === undefined) return fallback;
     const n = Number.parseInt(v, 10);
     if (!Number.isFinite(n) || n <= 0) throw new Error(`Expected positive integer, got "${v}"`);
+    return n;
+  };
+  const asNonNegInt = (v, fallback) => {
+    if (v === undefined) return fallback;
+    const n = Number.parseInt(v, 10);
+    if (!Number.isFinite(n) || n < 0) throw new Error(`Expected non-negative integer, got "${v}"`);
     return n;
   };
 
@@ -237,6 +247,10 @@ export async function main(argv = process.argv.slice(2)) {
         priorPaths: values.prior || [],
         checkUrls: values["check-urls"],
         strict: values.strict,
+        concurrency: asInt(values.concurrency, 5),
+        perHostConcurrency: asInt(values["per-host"], 2),
+        retries: asNonNegInt(values.retries, 2),
+        hostDelayMs: asNonNegInt(values["host-delay"], 150),
         timeoutMs: asInt(values.timeout, 12000),
       });
       if (values.json) printJson(res);

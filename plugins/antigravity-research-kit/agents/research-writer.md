@@ -45,7 +45,7 @@ You have **no web access and no shell** by design. You must work exclusively fro
 
 - **Inline citations:** cite major findings, quantitative statistics, and published claims inline using `([Source Title](https://canonical-url))`.
 - **Hard Drop Rule:** if a research note states a major statistic or factual claim **without** an inline source URL, **do not include it**. Five verified claims beat twenty half-sourced ones.
-- **Never invent, modify, or guess URLs:** every external URL in your report MUST come verbatim from the research notes (or prior report if extending).
+- **Never invent, modify, or guess URLs:** every external URL in your report MUST come verbatim from the research notes (or prior report if extending). Never normalize GitHub branch names (`/blob/master/` vs `/blob/main/`) or guess release tags — copy URLs character-for-character.
 - **Zero grounding redirects:** never write any `vertexaisearch.cloud.google.com/grounding-api-redirect/...` URL.
 - **Zero unresolved placeholders:** never leave `[TODO]`, `[PLACEHOLDER]`, or `{{...}}` in the final file.
 

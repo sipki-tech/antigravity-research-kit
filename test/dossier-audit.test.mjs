@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { auditReport, extractMarkdownLinks } from "../plugins/antigravity-research-kit/scripts/lib/audit.mjs";
+import {
+  auditReport,
+  extractAllLinkEntries,
+  extractMarkdownLinks,
+  runHostThrottledPool,
+} from "../plugins/antigravity-research-kit/scripts/lib/audit.mjs";
 import { initDossier, listDossiers, sanitizeTitle } from "../plugins/antigravity-research-kit/scripts/lib/dossier.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -170,6 +175,142 @@ test("research-cli.mjs works end-to-end via spawnSync and via symlink", () => {
     });
     assert.equal(envInit.status, 0, envInit.stderr);
     assert.equal(JSON.parse(envInit.stdout).baseDir, envVault);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("extractAllLinkEntries never captures trailing bold/italic/paren wrappers on inline or bare URLs", () => {
+  const md = [
+    "**Longhorn ([longhorn/longhorn](https://github.com/longhorn/longhorn))**",
+    "*Нет (предложение [#259](https://github.com/easyp-tech/easyp/issues/259))*",
+    "~~([Strike](https://docs.real-site.test/strike))~~ и «([Quote](https://docs.real-site.test/quote))»",
+    "Image ![Logo](https://cdn.real-site.test/logo.png) should not leak as a bare URL.",
+    "Bare wrapped: **https://en.wikipedia.org/wiki/Rust_(programming_language)** and *(https://docs.real-site.test/bare))*.",
+  ].join("\n");
+
+  const urls = extractAllLinkEntries(md).map((e) => e.url);
+  assert.deepEqual(urls, [
+    "https://github.com/longhorn/longhorn",
+    "https://github.com/easyp-tech/easyp/issues/259",
+    "https://docs.real-site.test/strike",
+    "https://docs.real-site.test/quote",
+    "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+    "https://docs.real-site.test/bare",
+  ]);
+});
+
+test("runHostThrottledPool enforces per-host concurrency while interleaving distinct hosts", async () => {
+  const urls = [
+    "https://github.com/org/a",
+    "https://github.com/org/b",
+    "https://github.com/org/c",
+    "https://github.com/org/d",
+    "https://docs.rs/crate-a",
+    "https://docs.rs/crate-b",
+  ];
+  const activeByHost = new Map();
+  const maxByHost = new Map();
+  let activeTotal = 0;
+  let maxTotal = 0;
+
+  const out = await runHostThrottledPool(
+    urls,
+    { concurrency: 4, perHostConcurrency: 2, hostDelayMs: 0 },
+    async (u) => {
+      const host = new URL(u).hostname;
+      activeTotal++;
+      maxTotal = Math.max(maxTotal, activeTotal);
+      const cur = (activeByHost.get(host) || 0) + 1;
+      activeByHost.set(host, cur);
+      maxByHost.set(host, Math.max(maxByHost.get(host) || 0, cur));
+      await new Promise((r) => setTimeout(r, 10));
+      activeByHost.set(host, activeByHost.get(host) - 1);
+      activeTotal--;
+      return u;
+    },
+  );
+
+  assert.deepEqual(out, urls);
+  assert.equal(maxByHost.get("github.com"), 2);
+  assert.equal(maxByHost.get("docs.rs"), 2);
+  assert.ok(maxTotal >= 3 && maxTotal <= 4, `expected interleaved concurrency 3..4, got ${maxTotal}`);
+});
+
+test("auditReport recovers transient 503 via retry, classifies exhausted 503/timeout as url_check_transient, and keeps 404/ENOTFOUND as dead_link", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "adr-audit-transient-"));
+  try {
+    const d = initDossier(tmp, "Transient Audit");
+    writeFileSync(
+      join(d.notesDir, "notes.md"),
+      [
+        "https://flaky.real-site.test/recover",
+        "https://overloaded.real-site.test/503",
+        "https://slow.real-site.test/timeout",
+        "https://gone.real-site.test/404",
+        "https://nxdomain.real-site.test/missing",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      d.reportPath,
+      [
+        "# Transient & Dead Link Test",
+        "([Recover](https://flaky.real-site.test/recover)), ([503](https://overloaded.real-site.test/503)),",
+        "([Timeout](https://slow.real-site.test/timeout)), ([404](https://gone.real-site.test/404)),",
+        "([DNS](https://nxdomain.real-site.test/missing)).",
+      ].join("\n"),
+    );
+
+    const hits = new Map();
+    const fetchImpl = async (url) => {
+      const n = (hits.get(url) || 0) + 1;
+      hits.set(url, n);
+      if (url.includes("flaky.real-site.test")) {
+        return new Response(null, { status: n === 1 ? 503 : 200 });
+      }
+      if (url.includes("overloaded.real-site.test")) {
+        return new Response(null, { status: 503 });
+      }
+      if (url.includes("slow.real-site.test")) {
+        const err = new Error("The operation was aborted due to timeout");
+        err.name = "TimeoutError";
+        throw err;
+      }
+      if (url.includes("nxdomain.real-site.test")) {
+        const err = new Error("getaddrinfo ENOTFOUND nxdomain.real-site.test");
+        err.code = "ENOTFOUND";
+        throw err;
+      }
+      return new Response(null, { status: 404 });
+    };
+
+    const res = await auditReport({
+      reportPath: d.reportPath,
+      notesDir: d.notesDir,
+      checkUrls: true,
+      retries: 2,
+      retryDelayMs: 0,
+      hostDelayMs: 0,
+      sleepImpl: async () => {},
+      fetchImpl,
+      lookupImpl: PUBLIC_LOOKUP,
+    });
+
+    assert.equal(res.ok, false);
+    assert.equal(res.stats.liveOk, 1);
+    assert.equal(res.stats.liveTransient, 2);
+    assert.equal(res.stats.liveDead, 2);
+    assert.deepEqual(
+      res.warnings.map((w) => w.code),
+      ["url_check_transient", "url_check_transient"],
+    );
+    assert.deepEqual(
+      res.errors.map((e) => e.code),
+      ["dead_link", "dead_link"],
+    );
+    assert.equal(hits.get("https://gone.real-site.test/404"), 1, "404 must not be retried");
+    assert.equal(hits.get("https://nxdomain.real-site.test/missing"), 1, "ENOTFOUND must not be retried");
+    assert.equal(hits.get("https://overloaded.real-site.test/503"), 3, "503 must run initial + 2 retries");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

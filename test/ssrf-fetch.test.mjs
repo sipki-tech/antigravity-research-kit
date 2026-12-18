@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   fetchPage,
+  isTransientNetworkError,
+  parseRetryAfterMs,
   resolveUrl,
   safeFetchWithRedirects,
 } from "../plugins/antigravity-research-kit/scripts/lib/fetch.mjs";
@@ -199,4 +201,63 @@ test("fetchPage preserves fallback canonicalUrl, rejects non-HTTP canonical href
   const pdfRes = await fetchPage("https://blog.example.org/paper.pdf", { fetchImpl, lookupImpl: PUBLIC_LOOKUP });
   assert.equal(pdfRes.ok, false);
   assert.equal(pdfRes.unsupportedContentType, "application/pdf");
+});
+
+test("resolveUrl retries 503 honoring capped Retry-After and skips retries on 404 or SSRF blocks", async () => {
+  assert.equal(parseRetryAfterMs("2", 5000), 2000);
+  assert.equal(parseRetryAfterMs("120", 5000), 5000);
+  assert.equal(parseRetryAfterMs("invalid", 5000), null);
+
+  assert.equal(isTransientNetworkError(new Error("The operation was aborted due to timeout")), true);
+  assert.equal(isTransientNetworkError(new Error("Blocked private/reserved IP 127.0.0.1")), false);
+  assert.equal(isTransientNetworkError(Object.assign(new Error("fail"), { code: "ENOTFOUND" })), false);
+
+  const sleeps = [];
+  let calls503 = 0;
+  let calls404 = 0;
+  const fetchImpl = async (url) => {
+    if (url.includes("/flaky")) {
+      calls503++;
+      if (calls503 === 1) {
+        return new Response(null, { status: 503, headers: { "retry-after": "12" } });
+      }
+      return new Response(null, { status: 200 });
+    }
+    calls404++;
+    return new Response(null, { status: 404 });
+  };
+
+  const recovered = await resolveUrl("https://docs.example.org/flaky", {
+    retries: 2,
+    retryDelayMs: 100,
+    maxRetryAfterMs: 3000,
+    sleepImpl: async (ms) => sleeps.push(ms),
+    fetchImpl,
+    lookupImpl: PUBLIC_LOOKUP,
+  });
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.attempts, 2);
+  assert.equal(recovered.transient, false);
+  assert.deepEqual(sleeps, [3000]);
+
+  const notFound = await resolveUrl("https://docs.example.org/missing", {
+    retries: 2,
+    sleepImpl: async (ms) => sleeps.push(ms),
+    fetchImpl,
+    lookupImpl: PUBLIC_LOOKUP,
+  });
+  assert.equal(notFound.ok, false);
+  assert.equal(notFound.attempts, 1);
+  assert.equal(notFound.transient, false);
+  assert.equal(calls404, 1);
+
+  const ssrf = await resolveUrl("http://127.0.0.1/secret", {
+    retries: 2,
+    sleepImpl: async (ms) => sleeps.push(ms),
+    fetchImpl,
+    lookupImpl: PUBLIC_LOOKUP,
+  });
+  assert.equal(ssrf.ok, false);
+  assert.equal(ssrf.attempts, 1);
+  assert.equal(ssrf.transient, false);
 });

@@ -3,10 +3,55 @@ import { assertSafeUrl, isGroundingRedirect, normalizeUrl } from "./ssrf.mjs";
 import { extractHtmlDocument } from "./html.mjs";
 
 export const DEFAULT_USER_AGENT =
-  "antigravity-research-kit/0.1.0 (+https://github.com/sipki-tech/antigravity-research-kit)";
+  "antigravity-research-kit/0.1.1 (+https://github.com/sipki-tech/antigravity-research-kit)";
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const TRANSIENT_RETRY_STATUSES = new Set([429, 502, 503, 504]);
+const TRANSIENT_FINAL_STATUSES = new Set([502, 503, 504]);
 const SENSITIVE_REDIRECT_HEADERS = new Set(["authorization", "cookie", "proxy-authorization"]);
+const NON_TRANSIENT_ERR_RE =
+  /Blocked (?:protocol|local|private|URL)|ENOTFOUND|EAI_NONAME|ERR_INVALID_URL|Exceeded maximum redirects|Unexpected redirect loop/i;
+const TRANSIENT_ERR_RE =
+  /timed out|timeout|aborted|fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|EPIPE|UND_ERR/i;
+const TRANSIENT_ERR_CODES = new Set([
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "EPIPE",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function parseRetryAfterMs(rawHeader, maxMs = 5000) {
+  if (rawHeader === null || rawHeader === undefined) return null;
+  const s = String(rawHeader).trim();
+  if (!s) return null;
+  if (/^\d+(?:\.\d+)?$/.test(s)) {
+    return Math.min(Math.max(0, Math.round(Number(s) * 1000)), maxMs);
+  }
+  const ts = Date.parse(s);
+  if (Number.isFinite(ts)) {
+    const delta = ts - Date.now();
+    return delta > 0 ? Math.min(delta, maxMs) : 0;
+  }
+  return null;
+}
+
+export function isTransientNetworkError(err) {
+  if (!err) return false;
+  const msg = String(err.message || "");
+  const code = String(err.code || err.cause?.code || "");
+  if (code === "ENOTFOUND" || code === "EAI_NONAME" || NON_TRANSIENT_ERR_RE.test(msg)) {
+    return false;
+  }
+  if (err.name === "TimeoutError" || err.name === "AbortError") return true;
+  if (TRANSIENT_ERR_CODES.has(code)) return true;
+  return TRANSIENT_ERR_RE.test(msg);
+}
 
 function stripSensitiveHeaders(headersObj) {
   const clean = {};
@@ -80,53 +125,85 @@ export async function safeFetchWithRedirects(
   throw new Error(`Unexpected redirect loop for ${rawUrl}`);
 }
 
+async function resolveUrlOnce(inputUrl, opts) {
+  let result = await safeFetchWithRedirects(inputUrl, { ...opts, method: "HEAD" });
+  const status = result.response.status;
+  await result.response.body?.cancel?.().catch(() => {});
+
+  // Some servers reject HEAD (405/501/403/400) even when GET succeeds.
+  if (status === 405 || status === 501 || status === 403 || status === 400) {
+    result = await safeFetchWithRedirects(inputUrl, {
+      ...opts,
+      method: "GET",
+      headers: { range: "bytes=0-1023", ...(opts.headers || {}) },
+    });
+    await result.response.body?.cancel?.().catch(() => {});
+
+    // Empty or strict servers may respond 416 to Range requests — retry plain GET without Range.
+    if (result.response.status === 416) {
+      result = await safeFetchWithRedirects(inputUrl, { ...opts, method: "GET" });
+      await result.response.body?.cancel?.().catch(() => {});
+    }
+  }
+  return result;
+}
+
 export async function resolveUrl(rawUrl, opts = {}) {
   const inputUrl = String(rawUrl || "").trim();
   const isGroundingInput = isGroundingRedirect(inputUrl);
-  try {
-    let result = await safeFetchWithRedirects(inputUrl, { ...opts, method: "HEAD" });
-    const status = result.response.status;
-    await result.response.body?.cancel?.().catch(() => {});
+  const retries = Math.max(0, Number.isFinite(opts.retries) ? Math.floor(opts.retries) : 2);
+  const retryDelayMs = Math.max(0, Number.isFinite(opts.retryDelayMs) ? opts.retryDelayMs : 500);
+  const maxRetryAfterMs = Math.max(0, Number.isFinite(opts.maxRetryAfterMs) ? opts.maxRetryAfterMs : 5000);
+  const sleepImpl = typeof opts.sleepImpl === "function" ? opts.sleepImpl : defaultSleep;
 
-    // Some servers reject HEAD (405/501/403/400) even when GET succeeds.
-    if (status === 405 || status === 501 || status === 403 || status === 400) {
-      result = await safeFetchWithRedirects(inputUrl, {
-        ...opts,
-        method: "GET",
-        headers: { range: "bytes=0-1023", ...(opts.headers || {}) },
-      });
-      await result.response.body?.cancel?.().catch(() => {});
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const result = await resolveUrlOnce(inputUrl, opts);
+      const finalStatus = result.response.status;
 
-      // Empty or strict servers may respond 416 to Range requests — retry plain GET without Range.
-      if (result.response.status === 416) {
-        result = await safeFetchWithRedirects(inputUrl, { ...opts, method: "GET" });
-        await result.response.body?.cancel?.().catch(() => {});
+      if (TRANSIENT_RETRY_STATUSES.has(finalStatus) && attempt < retries) {
+        const retryAfter = parseRetryAfterMs(
+          result.response.headers?.get?.("retry-after"),
+          maxRetryAfterMs,
+        );
+        const backoff = Math.min(maxRetryAfterMs, retryDelayMs * 2 ** attempt);
+        await sleepImpl(retryAfter ?? backoff);
+        continue;
       }
-    }
 
-    const finalStatus = result.response.status;
-    return {
-      ok: finalStatus >= 200 && finalStatus < 400,
-      inputUrl,
-      finalUrl: result.finalUrl,
-      canonicalUrl: normalizeUrl(result.finalUrl),
-      status: finalStatus,
-      hops: result.hops,
-      redirected: result.finalUrl !== inputUrl,
-      isGroundingInput,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      inputUrl,
-      finalUrl: inputUrl,
-      canonicalUrl: normalizeUrl(inputUrl),
-      status: 0,
-      hops: 0,
-      redirected: false,
-      isGroundingInput,
-      error: err.message,
-    };
+      return {
+        ok: finalStatus >= 200 && finalStatus < 400,
+        inputUrl,
+        finalUrl: result.finalUrl,
+        canonicalUrl: normalizeUrl(result.finalUrl),
+        status: finalStatus,
+        hops: result.hops,
+        redirected: result.finalUrl !== inputUrl,
+        isGroundingInput,
+        attempts: attempt + 1,
+        transient: TRANSIENT_FINAL_STATUSES.has(finalStatus),
+      };
+    } catch (err) {
+      const transient = isTransientNetworkError(err);
+      if (transient && attempt < retries) {
+        const backoff = Math.min(maxRetryAfterMs, retryDelayMs * 2 ** attempt);
+        await sleepImpl(backoff);
+        continue;
+      }
+      return {
+        ok: false,
+        inputUrl,
+        finalUrl: inputUrl,
+        canonicalUrl: normalizeUrl(inputUrl),
+        status: 0,
+        hops: 0,
+        redirected: false,
+        isGroundingInput,
+        attempts: attempt + 1,
+        transient,
+        error: err.message,
+      };
+    }
   }
 }
 

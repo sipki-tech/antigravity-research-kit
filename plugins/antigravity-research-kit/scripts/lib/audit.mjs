@@ -31,21 +31,37 @@ function stripCodeBlocksAndInlineCode(markdown) {
   return kept.join("\n");
 }
 
+const TRAILING_BARE_PUNCT_RE = /[.,;:!?*_~»›"'`\u201d\u2019]+$/;
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function maskRanges(text, spans) {
+  if (!spans.length) return text;
+  const sorted = [...spans].sort((a, b) => a[0] - b[0]);
+  let out = "";
+  let cursor = 0;
+  for (const [start, end] of sorted) {
+    const s = Math.max(cursor, start);
+    const e = Math.max(s, end);
+    if (s > cursor) out += text.slice(cursor, s);
+    out += " ".repeat(e - s);
+    cursor = e;
+  }
+  if (cursor < text.length) out += text.slice(cursor);
+  return out;
+}
+
 // Parses inline Markdown links [label](destination) supporting nested brackets (e.g. [[T1] Src](url))
-// and balanced parentheses inside URLs (e.g. Wikipedia links).
-export function extractMarkdownLinks(markdown) {
-  const cleaned = stripCodeBlocksAndInlineCode(markdown);
+// and balanced parentheses inside URLs (e.g. Wikipedia links). Also returns character spans (including
+// images ![alt](src)) so bare-URL scanning never re-captures wrapped inline destinations.
+function extractInlineLinksWithSpans(cleaned) {
   const links = [];
+  const spans = [];
   let i = 0;
 
   while (i < cleaned.length) {
     const openBracket = cleaned.indexOf("[", i);
     if (openBracket === -1) break;
-    // Skip images ![alt](src)
-    if (openBracket > 0 && cleaned[openBracket - 1] === "!") {
-      i = openBracket + 1;
-      continue;
-    }
+    const isImage = openBracket > 0 && cleaned[openBracket - 1] === "!";
 
     // Track nested bracket depth inside [label]
     let pos = openBracket + 1;
@@ -98,54 +114,85 @@ export function extractMarkdownLinks(markdown) {
       if (spaceIdx !== -1) rawDest = rawDest.slice(0, spaceIdx);
     }
 
-    links.push({ label: label.trim(), url: rawDest, kind: "inline" });
+    spans.push([isImage ? openBracket - 1 : openBracket, urlPos + 1]);
+    if (!isImage) {
+      links.push({ label: label.trim(), url: rawDest, kind: "inline" });
+    }
     i = urlPos + 1;
   }
 
-  return links;
+  return { links, spans };
+}
+
+export function extractMarkdownLinks(markdown) {
+  return extractInlineLinksWithSpans(stripCodeBlocksAndInlineCode(markdown)).links;
+}
+
+function cleanBareUrl(raw) {
+  let url = raw;
+  let changed = true;
+  while (changed && url.length > 0) {
+    changed = false;
+    const stripped = url.replace(TRAILING_BARE_PUNCT_RE, "");
+    if (stripped !== url) {
+      url = stripped;
+      changed = true;
+    }
+    while (url.endsWith(")")) {
+      const opens = (url.match(/\(/g) || []).length;
+      const closes = (url.match(/\)/g) || []).length;
+      if (closes > opens) {
+        url = url.slice(0, -1);
+        changed = true;
+      } else {
+        break;
+      }
+    }
+  }
+  return url;
 }
 
 // Extracts reference-style definitions (`[1]: https://...`), autolinks (`<https://...>`),
-// and bare `https?://...` URLs outside code blocks.
+// and bare `https?://...` URLs outside code blocks and already-parsed inline links.
 export function extractAllLinkEntries(markdown) {
   const cleaned = stripCodeBlocksAndInlineCode(markdown);
-  const inline = extractMarkdownLinks(markdown);
+  const { links: inline, spans: inlineSpans } = extractInlineLinksWithSpans(cleaned);
   const entries = [...inline];
   const seenRaw = new Set(inline.map((l) => l.url));
+  const extraSpans = [];
+
+  let bareScan = maskRanges(cleaned, inlineSpans);
 
   // Reference definitions: [id]: https://... "optional title"
   const refRe = /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*<?(\S+?)>?(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/gm;
   let m;
-  while ((m = refRe.exec(cleaned)) !== null) {
+  while ((m = refRe.exec(bareScan)) !== null) {
+    extraSpans.push([m.index, m.index + m[0].length]);
     const url = m[2].trim();
     if (!seenRaw.has(url)) {
       seenRaw.add(url);
       entries.push({ label: m[1].trim(), url, kind: "reference" });
     }
   }
+  bareScan = maskRanges(bareScan, extraSpans);
+  extraSpans.length = 0;
 
   // Autolinks: <https://...>
   const autoRe = /<(https?:\/\/[^\s<>]+)>/gi;
-  while ((m = autoRe.exec(cleaned)) !== null) {
+  while ((m = autoRe.exec(bareScan)) !== null) {
+    extraSpans.push([m.index, m.index + m[0].length]);
     const url = m[1].trim();
     if (!seenRaw.has(url)) {
       seenRaw.add(url);
       entries.push({ label: url, url, kind: "autolink" });
     }
   }
+  bareScan = maskRanges(bareScan, extraSpans);
 
   // Bare URLs (not already captured via inline/reference/autolink)
   const bareRe = /https?:\/\/[^\s<>\]"']+/gi;
-  while ((m = bareRe.exec(cleaned)) !== null) {
-    let url = m[0];
-    // Trim unmatched trailing punctuation while preserving balanced Wikipedia parens
-    while (/[.,;:!?]$/.test(url)) url = url.slice(0, -1);
-    while (url.endsWith(")")) {
-      const opens = (url.match(/\(/g) || []).length;
-      const closes = (url.match(/\)/g) || []).length;
-      if (closes > opens) url = url.slice(0, -1);
-      else break;
-    }
+  while ((m = bareRe.exec(bareScan)) !== null) {
+    const url = cleanBareUrl(m[0]);
     if (url && !seenRaw.has(url)) {
       seenRaw.add(url);
       entries.push({ label: url, url, kind: "bare" });
@@ -191,18 +238,120 @@ function collectMarkdownFiles(targetPath) {
   return out;
 }
 
-async function runPool(items, concurrency, fn) {
-  const results = new Array(items.length);
-  let idx = 0;
-  async function worker() {
-    while (idx < items.length) {
-      const current = idx++;
-      results[current] = await fn(items[current], current);
-    }
+function hostKeyOf(rawUrl) {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return "__invalid__";
   }
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => worker());
-  await Promise.all(workers);
-  return results;
+}
+
+export async function runHostThrottledPool(
+  items,
+  {
+    concurrency = 5,
+    perHostConcurrency = 2,
+    hostDelayMs = 150,
+    sleepImpl = defaultSleep,
+    nowImpl = Date.now,
+  } = {},
+  fn,
+) {
+  const results = new Array(items.length);
+  if (items.length === 0) return results;
+
+  const maxTotal = Math.max(1, Math.floor(concurrency));
+  const maxPerHost = Math.max(1, Math.floor(perHostConcurrency));
+  const minDelay = Math.max(0, hostDelayMs);
+
+  const queue = items.map((item, idx) => ({ item, idx, host: hostKeyOf(item) }));
+  const activePerHost = new Map();
+  const lastStartPerHost = new Map();
+  let activeTotal = 0;
+
+  return await new Promise((resolveDone, rejectDone) => {
+    let settled = false;
+    let timer = null;
+
+    const schedule = () => {
+      if (settled) return;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+
+      if (queue.length === 0 && activeTotal === 0) {
+        settled = true;
+        resolveDone(results);
+        return;
+      }
+
+      let earliestWaitMs = Infinity;
+      while (activeTotal < maxTotal && queue.length > 0) {
+        const now = nowImpl();
+        let pickedIdx = -1;
+        earliestWaitMs = Infinity;
+
+        for (let i = 0; i < queue.length; i++) {
+          const entry = queue[i];
+          const hostActive = activePerHost.get(entry.host) || 0;
+          if (hostActive >= maxPerHost) continue;
+          const lastStart = lastStartPerHost.get(entry.host);
+          const waitMs =
+            minDelay > 0 && lastStart !== undefined ? lastStart + minDelay - now : 0;
+          if (waitMs <= 0) {
+            pickedIdx = i;
+            break;
+          }
+          if (waitMs < earliestWaitMs) earliestWaitMs = waitMs;
+        }
+
+        if (pickedIdx === -1) break;
+
+        const [entry] = queue.splice(pickedIdx, 1);
+        activeTotal++;
+        activePerHost.set(entry.host, (activePerHost.get(entry.host) || 0) + 1);
+        lastStartPerHost.set(entry.host, nowImpl());
+
+        Promise.resolve()
+          .then(() => fn(entry.item, entry.idx))
+          .then(
+            (res) => {
+              results[entry.idx] = res;
+              activeTotal--;
+              const rem = (activePerHost.get(entry.host) || 1) - 1;
+              if (rem <= 0) activePerHost.delete(entry.host);
+              else activePerHost.set(entry.host, rem);
+              schedule();
+            },
+            (err) => {
+              if (!settled) {
+                settled = true;
+                if (timer) clearTimeout(timer);
+                rejectDone(err);
+              }
+            },
+          );
+      }
+
+      if (!settled && queue.length > 0 && activeTotal < maxTotal && Number.isFinite(earliestWaitMs)) {
+        const delay = Math.max(1, earliestWaitMs);
+        if (sleepImpl === defaultSleep) {
+          timer = setTimeout(schedule, delay);
+          timer.unref?.();
+        } else {
+          Promise.resolve(sleepImpl(delay)).then(schedule, (err) => {
+            if (!settled) {
+              settled = true;
+              rejectDone(err);
+            }
+          });
+        }
+      }
+    };
+
+    schedule();
+  });
 }
 
 export async function auditReport({
@@ -213,9 +362,15 @@ export async function auditReport({
   checkUrls = false,
   strict = false,
   concurrency = 5,
+  perHostConcurrency = 2,
+  hostDelayMs = 150,
+  retries = 2,
+  retryDelayMs = 500,
   timeoutMs = 12000,
   fetchImpl,
   lookupImpl,
+  sleepImpl,
+  nowImpl,
 } = {}) {
   const absReport = resolve(reportPath);
   if (!existsSync(absReport)) {
@@ -305,13 +460,16 @@ export async function auditReport({
   // Optional live URL liveness checks
   let liveOk = 0;
   let liveBlocked = 0;
+  let liveTransient = 0;
   let liveDead = 0;
   const urlChecks = [];
 
   if (checkUrls && uniqueExternal.size > 0) {
     const list = [...uniqueExternal];
-    const results = await runPool(list, concurrency, (u) =>
-      resolveUrl(u, { timeoutMs, fetchImpl, lookupImpl }),
+    const results = await runHostThrottledPool(
+      list,
+      { concurrency, perHostConcurrency, hostDelayMs, sleepImpl, nowImpl },
+      (u) => resolveUrl(u, { timeoutMs, retries, retryDelayMs, fetchImpl, lookupImpl, sleepImpl }),
     );
     for (const r of results) {
       urlChecks.push(r);
@@ -324,6 +482,15 @@ export async function auditReport({
           url: r.inputUrl,
           status: r.status,
           message: `URL returned HTTP ${r.status} (likely anti-bot/auth gate; verify manually): ${r.inputUrl}`,
+        });
+      } else if (r.transient) {
+        liveTransient++;
+        warnings.push({
+          code: "url_check_transient",
+          url: r.inputUrl,
+          status: r.status,
+          attempts: r.attempts,
+          message: `Transient check failure after ${r.attempts} attempt(s) (status ${r.status}${r.error ? `: ${r.error}` : ""}; verify manually): ${r.inputUrl}`,
         });
       } else {
         liveDead++;
@@ -352,6 +519,7 @@ export async function auditReport({
       liveChecked: checkUrls ? uniqueExternal.size : 0,
       liveOk,
       liveBlocked,
+      liveTransient,
       liveDead,
       errorCount: errors.length,
       warningCount: warnings.length,

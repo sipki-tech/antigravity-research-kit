@@ -69,7 +69,7 @@ Pass the exact absolute `<CLI>` path to every `research-scout` and `research-ver
      node "<CLI>" audit "<reportPath>" --notes "<notesDir>" --check-urls --json
      ```
      *(If extending earlier research, pass `--prior "<priorReportPath>" --prior "<priorNotesDir>"` so reused citations pass cross-checking.)*
-   - If `audit` returns `ok: false` (any error: `grounding_redirect`, `url_not_in_notes`, `dead_link`, `placeholder_link`, `unresolved_marker`), message `research-writer` **once** with the exact audit error list so it fixes or drops those citations via `edit_file`, then re-run `audit` to confirm pass.
+   - If `audit` returns `ok: false` (any error: `grounding_redirect`, `url_not_in_notes`, `dead_link`, `placeholder_link`, `unresolved_marker`), message `research-writer` **once** with the exact audit error list so it fixes or drops those citations via `edit_file`, then re-run `audit` **with `--check-urls` still enabled** (never drop `--check-urls` on re-audit; `research-cli` already throttles per host, retries transient `503`/timeouts, and reports remaining transient checks separately as `url_check_transient` warnings).
 10. **Deliver:** mark all `update_steps` done, read the BLUF/conclusion of `<reportPath>`, and send the user a concise 3–5 sentence summary with a clickable link to `<reportPath>` (and key audit stats).
 
 ## Definition of Done

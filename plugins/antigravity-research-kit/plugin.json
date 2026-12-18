@@ -1,7 +1,7 @@
 {
   "name": "antigravity-research-kit",
   "displayName": "Research Kit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local multi-agent deep research for Antigravity with parallel scouts, Red-Team verifier, editorial writer, and zero-dep citation CLI.",
   "logo": "assets/logo.svg",
   "author": {

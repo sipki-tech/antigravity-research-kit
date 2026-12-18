@@ -24,7 +24,7 @@ Your job is to **stress-test research before it reaches the user**. Assume confi
 
 ## Tool Budget
 
-- **Typical budget:** 6–8 tool calls. **Hard cap: 10 tool calls.**
+- **Typical budget:** 6–8 tool calls. **Hard cap: 10 tool calls** (reserve 1 call inside the cap for `write_file` when writing `_verification.md`, so stop checking at `<= 9` calls).
 - Parallelize mechanical checks and counter-evidence searches to stay fast.
 
 ## Verification Protocol

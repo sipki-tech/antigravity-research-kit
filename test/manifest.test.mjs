@@ -21,6 +21,9 @@ test("plugin.json is strict flat JSON with required Marketplace metadata and no 
   assert.ok(existsSync(join(PLUGIN_DIR, manifest.logo)));
   assert.ok(Array.isArray(manifest.suggestedPrompts) && manifest.suggestedPrompts.length <= 3);
 
+  const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
+  assert.equal(manifest.version, pkg.version, "plugin.json and package.json versions must stay in sync");
+
   for (const forbidden of ["interface", "rules", "hooks", "agents", "mcpServers"]) {
     assert.equal(manifest[forbidden], undefined, `plugin.json must not contain "${forbidden}"`);
   }
@@ -40,12 +43,20 @@ test("agy plugin validate --strict --json reports zero findings and exact compon
   assert.equal(res.status, 0, `agy plugin validate failed:\n${res.stdout}\n${res.stderr}`);
   const payload = JSON.parse(res.stdout);
   assert.deepEqual(payload.findings, []);
-  assert.deepEqual(payload.components, {
+  const expected = {
     agents: 3,
     hooks: 0,
     mcpServers: 0,
     rules: 0,
     sidecars: 0,
     skills: 3,
-  });
+  };
+  for (const [key, count] of Object.entries(expected)) {
+    assert.equal(payload.components[key], count, `component "${key}" count mismatch`);
+  }
+  for (const [key, count] of Object.entries(payload.components)) {
+    if (!(key in expected)) {
+      assert.equal(count, 0, `unexpected non-zero component "${key}": ${count}`);
+    }
+  }
 });

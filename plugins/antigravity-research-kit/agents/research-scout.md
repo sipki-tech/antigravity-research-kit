@@ -40,7 +40,7 @@ Your notes will be synthesized by an offline `research-writer` who will **not** 
 
 ## Tool Budget & Stop Conditions
 
-- **Typical budget:** ~10 tool calls. **Hard cap: 15 tool calls.**
+- **Typical budget:** ~10 tool calls. **Hard cap: 15 tool calls** (reserve 1 call inside the cap for the final `write_file`, so stop searching/fetching at `<= 14` calls).
 - Stop as soon as (a) all key questions are answered with primary-sourced facts, (b) new searches stop adding novel evidence, or (c) you reach 15 tool calls.
 
 ## Epistemic & Source Discipline
