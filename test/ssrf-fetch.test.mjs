@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
+import http from "node:http";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 import {
+  createPinnedLookup,
   fetchPage,
+  formatNetworkError,
   isTransientNetworkError,
   parseRetryAfterMs,
+  pinnedHttpFetch,
+  readBodyLimited,
   resolveUrl,
   safeFetchWithRedirects,
 } from "../plugins/antigravity-research-kit/scripts/lib/fetch.mjs";
@@ -11,6 +17,7 @@ import {
   assertSafeUrl,
   isGroundingRedirect,
   isPrivateIp,
+  isSafeCanonicalCandidate,
   normalizeUrl,
 } from "../plugins/antigravity-research-kit/scripts/lib/ssrf.mjs";
 
@@ -38,6 +45,10 @@ test("isPrivateIp blocks IPv4 and 128-bit IPv6 private, loopback, embedded-IPv4,
     "64:ff9b:1::1",
     "2002:7f00:1::",
     "2001:db8::1",
+    "2001:10::1",
+    "2001:20::1",
+    "3fff::1",
+    "192.88.99.1",
     "fc00::1",
     "fd12:3456::1",
     "fe80::1",
@@ -260,4 +271,119 @@ test("resolveUrl retries 503 honoring capped Retry-After and skips retries on 40
   assert.equal(ssrf.ok, false);
   assert.equal(ssrf.attempts, 1);
   assert.equal(ssrf.transient, false);
+});
+
+test("pinnedHttpFetch connects strictly to validated IP addresses (no second DNS lookup) and handles gzip", async () => {
+  // Unit-check createPinnedLookup for both all:true and single-address callbacks
+  const lookup = createPinnedLookup(["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"]);
+  const allRecs = await new Promise((res, rej) => lookup("ignored.invalid", { all: true }, (e, r) => (e ? rej(e) : res(r))));
+  assert.equal(allRecs.length, 2);
+  assert.equal(allRecs[0].address, "93.184.216.34");
+  const v6Only = await new Promise((res, rej) => lookup("ignored.invalid", { family: 6 }, (e, a, f) => (e ? rej(e) : res({ a, f }))));
+  assert.equal(v6Only.f, 6);
+
+  // Spin up local HTTP server and connect via nonexistent.rebind.invalid pinned to 127.0.0.1
+  const server = http.createServer((req, res) => {
+    if (req.url === "/gzip") {
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "content-encoding": "gzip" });
+      res.end(gzipSync(Buffer.from("pinned-gzip-ok")));
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+    res.end(`host=${req.headers.host}`);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const { port } = server.address();
+    const res1 = await pinnedHttpFetch(new URL(`http://nonexistent.rebind.invalid:${port}/plain`), {
+      addresses: ["127.0.0.1"],
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(res1.status, 200);
+    assert.equal(await res1.text(), `host=nonexistent.rebind.invalid:${port}`);
+
+    const res2 = await pinnedHttpFetch(new URL(`http://nonexistent.rebind.invalid:${port}/gzip`), {
+      addresses: ["127.0.0.1"],
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(res2.status, 200);
+    assert.equal(await res2.text(), "pinned-gzip-ok");
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("isTransientNetworkError rejects ECONNREFUSED/TLS errors, preserves cause, and validates canonical/grounding/charset", async () => {
+  const connRefused = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("connect ECONNREFUSED 93.184.216.34:443"), { code: "ECONNREFUSED" }),
+  });
+  const certExpired = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("certificate has expired"), { code: "CERT_HAS_EXPIRED" }),
+  });
+  const altName = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("Hostname/IP does not match certificate"), { code: "ERR_TLS_CERT_ALTNAME_INVALID" }),
+  });
+  const connReset = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
+  });
+
+  assert.equal(isTransientNetworkError(connRefused), false);
+  assert.equal(isTransientNetworkError(certExpired), false);
+  assert.equal(isTransientNetworkError(altName), false);
+  assert.equal(isTransientNetworkError(connReset), true);
+  assert.match(formatNetworkError(certExpired), /CERT_HAS_EXPIRED/);
+
+  // Stuck grounding redirect & headerless 302 must be ok: false
+  const stuckGrounding = await resolveUrl("https://vertexaisearch.cloud.google.com/grounding-api-redirect/STUCK", {
+    retries: 0,
+    fetchImpl: async () => new Response("<html>interstitial</html>", { status: 200 }),
+    lookupImpl: PUBLIC_LOOKUP,
+  });
+  assert.equal(stuckGrounding.ok, false);
+  assert.match(stuckGrounding.error, /grounding redirect/i);
+
+  const headerless302 = await resolveUrl("https://docs.example.org/broken-redirect", {
+    retries: 0,
+    fetchImpl: async () => new Response(null, { status: 302 }),
+    lookupImpl: PUBLIC_LOOKUP,
+  });
+  assert.equal(headerless302.ok, false);
+  assert.match(headerless302.error, /Location/);
+
+  // Private/grounding <link rel="canonical"> must be rejected in favor of finalUrl
+  assert.equal(isSafeCanonicalCandidate("http://127.0.0.1/secret"), false);
+  assert.equal(isSafeCanonicalCandidate("https://vertexaisearch.cloud.google.com/grounding-api-redirect/X"), false);
+  assert.equal(isSafeCanonicalCandidate("https://docs.example.org/real"), true);
+
+  const canonPage = await fetchPage("https://docs.example.org/article", {
+    fetchImpl: async () =>
+      new Response(
+        `<html><head><link rel="canonical" href="http://127.0.0.1/admin"></head><body><p>Valid page text.</p></body></html>`,
+        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+      ),
+    lookupImpl: PUBLIC_LOOKUP,
+  });
+  assert.equal(canonPage.canonicalUrl, "https://docs.example.org/article");
+
+  // Non-UTF-8 charset decoding (windows-1251: "Привет" = CF F0 E8 E2 E5 F2)
+  const win1251 = Buffer.from([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]);
+  const fakeResp = new Response(win1251, {
+    status: 200,
+    headers: { "content-type": "text/plain; charset=windows-1251" },
+  });
+  const decoded = await readBodyLimited(fakeResp, 1024);
+  assert.equal(decoded.text, "Привет");
+
+  // Case-insensitive header override (User-Agent replaces default user-agent without duplicate)
+  let capturedHeaders = null;
+  await safeFetchWithRedirects("https://docs.example.org/hdr", {
+    headers: { "User-Agent": "CustomBot/1.0" },
+    fetchImpl: async (_u, init) => {
+      capturedHeaders = init.headers;
+      return new Response("ok", { status: 200 });
+    },
+    lookupImpl: PUBLIC_LOOKUP,
+  });
+  assert.equal(capturedHeaders["User-Agent"], "CustomBot/1.0");
+  assert.equal(capturedHeaders["user-agent"], undefined);
 });

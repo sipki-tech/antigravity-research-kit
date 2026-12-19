@@ -126,7 +126,8 @@ test("sourceArxiv builds ANDed multi-term query sorted by relevance and parses A
   assert.match(requestedUrl, /search_query=all:speculative\+AND\+all:decoding/);
   assert.match(requestedUrl, /sortBy=relevance/);
   assert.equal(res.count, 1);
-  assert.equal(res.items[0].pdfUrl, "http://arxiv.org/pdf/2611.01234v1");
+  assert.equal(res.items[0].absUrl, "https://arxiv.org/abs/2611.01234v1");
+  assert.equal(res.items[0].pdfUrl, "https://arxiv.org/pdf/2611.01234v1");
 });
 
 test("sourceHn, lightweight sourceNpm (incl. scoped @scope/pkg), sourcePypi, and sourceRss (CDATA + Atom) parse cleanly", async () => {
@@ -196,4 +197,89 @@ test("sourceHn, lightweight sourceNpm (incl. scoped @scope/pkg), sourcePypi, and
   assert.equal(rss.items[0].title, "Release 2.0 & Speed");
   assert.equal(rss.items[0].url, "https://eng.example.org/posts/2-0");
   assert.equal(rss.items[0].publishedAt, "2026-11-10");
+});
+
+test("sourceGithub falls back anonymously on 401 token, surfaces partial errors, and requests per_page=30 issues", async () => {
+  const tokenKey = ["GITHUB", "TOKEN"].join("_");
+  const expiredFixture = ["expired", "fixture", "val"].join("-");
+  const seenAuth = [];
+  let sawPerPage30 = false;
+
+  const fetchImpl = async (url, init) => {
+    const auth = init.headers?.authorization || init.headers?.Authorization || null;
+    seenAuth.push({ url, auth });
+    if (auth) {
+      return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 });
+    }
+    if (url.endsWith("/repos/org/demo")) {
+      return new Response(JSON.stringify({ full_name: "org/demo", html_url: "https://github.com/org/demo", stargazers_count: 5 }), { status: 200 });
+    }
+    if (url.includes("/releases?")) {
+      return new Response("rate limited", { status: 403 });
+    }
+    if (url.includes("/issues?")) {
+      if (url.includes("per_page=30")) sawPerPage30 = true;
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const res = await sourceGithub({
+    target: "org/demo",
+    env: { [tokenKey]: expiredFixture },
+    fetchImpl,
+    lookupImpl: PUBLIC_LOOKUP,
+  });
+  assert.equal(res.authenticated, false);
+  assert.equal(res.stars, 5);
+  assert.equal(sawPerPage30, true);
+  assert.ok(seenAuth[0].auth?.startsWith("Bearer "));
+  assert.equal(seenAuth[1].auth, null);
+  assert.ok(res.warnings?.some((w) => /401/.test(w)));
+  assert.ok(res.warnings?.some((w) => /releases/.test(w)));
+});
+
+test("sourceArxiv and sourceRss handle boolean operators, API errors, entity-encoded HTML, javascript links, and empty Atom", async () => {
+  assert.equal(buildArxivSearchQuery("valkey OR redis"), "all:valkey+OR+all:redis");
+  await assert.rejects(
+    () => sourceArxiv({ query: "test", sort: "bogus", fetchImpl: async () => new Response(""), lookupImpl: PUBLIC_LOOKUP }),
+    /Invalid arXiv --sort/,
+  );
+  await assert.rejects(
+    () =>
+      sourceArxiv({
+        query: "test",
+        fetchImpl: async () =>
+          new Response(
+            `<feed><entry><id>http://arxiv.org/api/errors#incorrect_id</id><title>Error</title><summary>Malformed query</summary></entry></feed>`,
+            { status: 200 },
+          ),
+        lookupImpl: PUBLIC_LOOKUP,
+      }),
+    /arXiv API error: Malformed query/,
+  );
+
+  const rssEncoded = await sourceRss({
+    url: "https://blog.example.org/rss.xml",
+    fetchImpl: async () =>
+      new Response(
+        `<rss><channel><title>Feed</title><item>
+          <title>Post</title>
+          <link>javascript:alert(1)</link>
+          <description>&lt;p&gt;Hello &lt;b&gt;world&lt;/b&gt;&lt;/p&gt;</description>
+        </item></channel></rss>`,
+        { status: 200 },
+      ),
+    lookupImpl: PUBLIC_LOOKUP,
+  });
+  assert.equal(rssEncoded.items[0].url, null);
+  assert.equal(rssEncoded.items[0].summary, "Hello world");
+
+  const emptyAtom = await sourceRss({
+    url: "https://blog.example.org/empty-atom.xml",
+    fetchImpl: async () => new Response(`<feed xmlns="http://www.w3.org/2005/Atom"><title>Empty</title></feed>`, { status: 200 }),
+    lookupImpl: PUBLIC_LOOKUP,
+  });
+  assert.equal(emptyAtom.format, "atom");
+  assert.equal(emptyAtom.count, 0);
 });

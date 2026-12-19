@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_USER_AGENT } from "../plugins/antigravity-research-kit/scripts/lib/fetch.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_DIR = join(REPO_ROOT, "plugins", "antigravity-research-kit");
@@ -23,6 +24,10 @@ test("plugin.json is strict flat JSON with required Marketplace metadata and no 
 
   const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
   assert.equal(manifest.version, pkg.version, "plugin.json and package.json versions must stay in sync");
+  assert.ok(
+    DEFAULT_USER_AGENT.includes(`antigravity-research-kit/${manifest.version}`),
+    `DEFAULT_USER_AGENT (${DEFAULT_USER_AGENT}) must stay in sync with plugin.json version (${manifest.version})`,
+  );
 
   for (const forbidden of ["interface", "rules", "hooks", "agents", "mcpServers"]) {
     assert.equal(manifest[forbidden], undefined, `plugin.json must not contain "${forbidden}"`);

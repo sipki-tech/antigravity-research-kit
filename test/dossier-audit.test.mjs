@@ -315,3 +315,90 @@ test("auditReport recovers transient 503 via retry, classifies exhausted 503/tim
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("runHostThrottledPool keeps event loop alive across hostDelayMs in a real child Node process", () => {
+  const auditModUrl = new URL("../plugins/antigravity-research-kit/scripts/lib/audit.mjs", import.meta.url).href;
+  const script = `
+    import { runHostThrottledPool } from ${JSON.stringify(auditModUrl)};
+    const urls = ["https://github.com/a/1", "https://github.com/a/2", "https://github.com/a/3"];
+    runHostThrottledPool(urls, { concurrency: 5, perHostConcurrency: 2, hostDelayMs: 60 }, async (u) => u)
+      .then((out) => process.stdout.write(JSON.stringify(out)));
+  `;
+  const res = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+  assert.deepEqual(JSON.parse(res.stdout), [
+    "https://github.com/a/1",
+    "https://github.com/a/2",
+    "https://github.com/a/3",
+  ]);
+});
+
+test("auditReport catches newline-unclosed links, multi-backtick code spans, 4-tick fences, table pipes, bad schemes, and symlink loops", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "adr-audit-edge-"));
+  try {
+    // Parser edge cases
+    const parsed = extractAllLinkEntries([
+      "````md",
+      "```",
+      "[InsideFourTickFence](https://ignored.real-site.test/fence)",
+      "```",
+      "````",
+      "See [note](see below",
+      "",
+      "Claim ([Dead](https://fake.real-site.test/404)) and [Redirect](https://vertexaisearch.cloud.google.com/grounding-api-redirect/XYZ) )",
+      "Compare ``a ` b`` with [BetweenTicks](https://ticks.real-site.test/ok) and `c`.",
+      "|Metric|https://github.com/org/repo|",
+      "Curly {https://docs.real-site.test/curly} and template https://api.real-site.test/v1/{id}",
+    ].join("\n"));
+
+    const urls = parsed.map((e) => e.url);
+    assert.ok(!urls.includes("https://ignored.real-site.test/fence"));
+    assert.ok(urls.includes("https://fake.real-site.test/404"));
+    assert.ok(urls.includes("https://vertexaisearch.cloud.google.com/grounding-api-redirect/XYZ"));
+    assert.ok(urls.includes("https://ticks.real-site.test/ok"));
+    assert.ok(urls.includes("https://github.com/org/repo"));
+    assert.ok(urls.includes("https://docs.real-site.test/curly"));
+    assert.ok(urls.includes("https://api.real-site.test/v1/{id}"));
+
+    // Scheme/malformed errors, case-insensitive HTTP://, prior_without_notes, symlink cycle
+    const d = initDossier(tmp, "Edge Cases");
+    symlinkSync(d.notesDir, join(d.notesDir, "loop-dir"));
+    writeFileSync(join(d.notesDir, "note.md"), "HTTP://legacy.real-site.test/page\n");
+    writeFileSync(
+      d.reportPath,
+      [
+        "# Edge Report",
+        "Bad scheme [XSS](javascript:alert(1)), typo [Typo](htps://broken.test/a), bare-www [W](www.example.org/x),",
+        "and uppercase [HTTP](HTTP://legacy.real-site.test/page).",
+      ].join("\n"),
+    );
+
+    const res = await auditReport({
+      reportPath: d.reportPath,
+      notesDir: d.notesDir,
+    });
+    assert.equal(res.ok, false);
+    const errCodes = new Set(res.errors.map((e) => e.code));
+    const warnCodes = new Set(res.warnings.map((w) => w.code));
+    assert.ok(errCodes.has("unsafe_link_scheme"));
+    assert.ok(errCodes.has("malformed_url"));
+    assert.ok(warnCodes.has("insecure_http"));
+
+    const priorOnly = await auditReport({
+      reportPath: d.reportPath,
+      priorPaths: [d.notesDir],
+    });
+    assert.ok(priorOnly.warnings.some((w) => w.code === "prior_without_notes"));
+
+    // Strict integer CLI validation rejects malformed numbers
+    const badLimit = spawnSync(process.execPath, [CLI_PATH, "source", "hn", "redis", "--limit", "5abc"], {
+      encoding: "utf8",
+    });
+    assert.equal(badLimit.status, 2);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -27,5 +27,5 @@ jobs:
         run: npm test
       - name: Offline strict lint & ship pre-flight via antigravity-meta-plugin-kit
         run: |
-          git clone --depth 1 https://github.com/sipki-tech/antigravity-meta-plugin-kit /tmp/meta-kit
+          git clone --depth 1 --branch v0.7.1 https://github.com/sipki-tech/antigravity-meta-plugin-kit /tmp/meta-kit
           node /tmp/meta-kit/plugins/antigravity-meta-plugin-kit/scripts/meta-kit.mjs ship --strict --skip-agy .

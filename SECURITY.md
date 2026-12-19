@@ -30,5 +30,6 @@ Include:
 ## Security Model
 
 - Zero external runtime dependencies (Node.js `>= 20` built-ins only).
-- `research-cli fetch` enforces SSRF protection (blocking private/loopback/link-local IPv4/IPv6 ranges, non-HTTP(S) schemes, and unsafe redirects) and response size/timeout caps.
-- No credentials or telemetry are collected or transmitted.
+- `research-cli` enforces SSRF protection with DNS-pinned `node:http` / `node:https` connections (blocking private/loopback/link-local/reserved IPv4 and 128-bit IPv6 ranges, non-HTTP(S) schemes, embedded credentials, unsafe redirects, and DNS-rebinding TOCTOU windows), TLS SNI verification, and strict streaming byte/wire-size/timeout caps.
+- No telemetry is collected and no ambient CLI credentials (such as `gh auth token`) are read or transmitted. The only optional credential is an explicit user-provided `GITHUB_TOKEN` / `GH_TOKEN` environment variable for higher GitHub API rate limits (automatically falling back to unauthenticated requests on HTTP `401` and stripped on cross-origin redirects).
+- Extracted web content is wrapped in explicit `<<<UNTRUSTED_WEB_CONTENT>>>` boundaries and stripped of hidden DOM subtrees (`display:none`, `visibility:hidden`, `opacity:0`, `font-size:0`, `hidden`, `aria-hidden="true"`) as defense-in-depth against indirect prompt injection.

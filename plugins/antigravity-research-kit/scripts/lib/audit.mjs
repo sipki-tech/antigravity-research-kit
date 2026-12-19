@@ -1,5 +1,5 @@
 // Deterministic citation, redirect, hallucinated-URL, and link-liveness auditor for research reports.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { resolveUrl } from "./fetch.mjs";
 import { isGroundingRedirect, normalizeUrl } from "./ssrf.mjs";
@@ -7,6 +7,45 @@ import { isGroundingRedirect, normalizeUrl } from "./ssrf.mjs";
 const PLACEHOLDER_URL_RE =
   /^(?:url|link|todo|tbd|https?:\/\/(?:www\.)?(?:example\.(?:com|org|net)|placeholder\b)(?:\/.*)?)$/i;
 const UNRESOLVED_MARKER_RE = /(?:\[(?:TODO|TBD|PLACEHOLDER|INSERT[^\]]*)\]|\{\{[^}]+\}\})/g;
+const UNSAFE_SCHEME_RE = /^(?:javascript|data|vbscript):/i;
+const MALFORMED_URL_RE = /^(?:(?:htps?|ttps?):\/\/|https?:\/(?!\/)|www\.[a-z0-9.-]+\.[a-z]{2,})/i;
+
+// CommonMark-aware inline code span stripper (matches exact n-backtick opener to n-backtick closer).
+function stripInlineCodeSpans(line) {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== "`") {
+      out += line[i++];
+      continue;
+    }
+    let tickLen = 0;
+    while (i + tickLen < line.length && line[i + tickLen] === "`") tickLen++;
+    let closePos = -1;
+    let j = i + tickLen;
+    while (j < line.length) {
+      if (line[j] !== "`") {
+        j++;
+        continue;
+      }
+      let run = 0;
+      while (j + run < line.length && line[j + run] === "`") run++;
+      if (run === tickLen) {
+        closePos = j + run;
+        break;
+      }
+      j += run;
+    }
+    if (closePos !== -1) {
+      out += " ".repeat(closePos - i);
+      i = closePos;
+    } else {
+      out += line.slice(i, i + tickLen);
+      i += tickLen;
+    }
+  }
+  return out;
+}
 
 function stripCodeBlocksAndInlineCode(markdown) {
   const lines = String(markdown || "").split(/\r?\n/);
@@ -16,14 +55,14 @@ function stripCodeBlocksAndInlineCode(markdown) {
     const trimmed = line.trimStart();
     if (!fence) {
       const open = trimmed.match(/^(`{3,}|~{3,})/);
-      if (open) {
-        fence = open[1][0];
+      if (open && !(open[1][0] === "`" && trimmed.slice(open[1].length).includes("`"))) {
+        fence = { char: open[1][0], len: open[1].length };
         kept.push("");
         continue;
       }
-      kept.push(line.replace(/`[^`]*`/g, ""));
+      kept.push(stripInlineCodeSpans(line));
     } else {
-      const close = new RegExp(`^${fence}{3,}\\s*$`);
+      const close = new RegExp(`^${fence.char}{${fence.len},}\\s*$`);
       if (close.test(trimmed)) fence = null;
       kept.push("");
     }
@@ -97,6 +136,7 @@ function extractInlineLinksWithSpans(cleaned) {
         urlPos += 2;
         continue;
       }
+      if (ch === "\n") break;
       if (ch === "(") pDepth++;
       else if (ch === ")") pDepth--;
       if (pDepth > 0) urlPos++;
@@ -148,6 +188,16 @@ function cleanBareUrl(raw) {
         break;
       }
     }
+    while (url.endsWith("}")) {
+      const opens = (url.match(/\{/g) || []).length;
+      const closes = (url.match(/\}/g) || []).length;
+      if (closes > opens) {
+        url = url.slice(0, -1);
+        changed = true;
+      } else {
+        break;
+      }
+    }
   }
   return url;
 }
@@ -189,8 +239,8 @@ export function extractAllLinkEntries(markdown) {
   }
   bareScan = maskRanges(bareScan, extraSpans);
 
-  // Bare URLs (not already captured via inline/reference/autolink)
-  const bareRe = /https?:\/\/[^\s<>\]"']+/gi;
+  // Bare URLs (not already captured via inline/reference/autolink; excludes Markdown table `|`)
+  const bareRe = /https?:\/\/[^\s<>\]"'|]+/gi;
   while ((m = bareRe.exec(bareScan)) !== null) {
     const url = cleanBareUrl(m[0]);
     if (url && !seenRaw.has(url)) {
@@ -212,7 +262,7 @@ export function extractAllExternalUrls(markdown) {
   return urls;
 }
 
-function collectMarkdownFiles(targetPath) {
+function collectMarkdownFiles(targetPath, visited = new Set()) {
   const out = [];
   if (!targetPath) return out;
   const abs = resolve(targetPath);
@@ -224,14 +274,18 @@ function collectMarkdownFiles(targetPath) {
     return [abs];
   }
   if (st.isDirectory()) {
+    const realDir = realpathSync(abs);
+    if (visited.has(realDir)) return out;
+    visited.add(realDir);
+
     for (const name of readdirSync(abs)) {
       const full = join(abs, name);
       try {
         const child = statSync(full);
-        if (child.isDirectory()) out.push(...collectMarkdownFiles(full));
+        if (child.isDirectory()) out.push(...collectMarkdownFiles(full, visited));
         else if (child.isFile() && name.endsWith(".md")) out.push(full);
       } catch {
-        // Skip unreadable entries
+        // Skip unreadable or broken-symlink entries
       }
     }
   }
@@ -337,8 +391,8 @@ export async function runHostThrottledPool(
       if (!settled && queue.length > 0 && activeTotal < maxTotal && Number.isFinite(earliestWaitMs)) {
         const delay = Math.max(1, earliestWaitMs);
         if (sleepImpl === defaultSleep) {
+          // Keep timer referenced so Node never exits prematurely when activeTotal === 0.
           timer = setTimeout(schedule, delay);
-          timer.unref?.();
         } else {
           Promise.resolve(sleepImpl(delay)).then(schedule, (err) => {
             if (!settled) {
@@ -393,10 +447,17 @@ export async function auditReport({
       errors.push({ code: "placeholder_link", message: `Malformed/placeholder link [${link.label}](${u})` });
       continue;
     }
-    if (u.startsWith("#") || u.startsWith("mailto:") || u.startsWith("file://")) {
+    if (u.startsWith("#") || /^mailto:/i.test(u) || /^file:\/\//i.test(u)) {
       continue;
     }
     if (!/^https?:\/\//i.test(u)) {
+      if (UNSAFE_SCHEME_RE.test(u)) {
+        malformedLinks.push(link);
+        errors.push({ code: "unsafe_link_scheme", url: u, message: `Unsafe link scheme [${link.label}](${u})` });
+      } else if (MALFORMED_URL_RE.test(u)) {
+        malformedLinks.push(link);
+        errors.push({ code: "malformed_url", url: u, message: `Malformed external URL (missing or misspelled scheme) [${link.label}](${u})` });
+      }
       continue;
     }
     if (isGroundingRedirect(u)) {
@@ -404,7 +465,7 @@ export async function auditReport({
       errors.push({ code: "grounding_redirect", url: u, message: `Unresolved Google grounding redirect: ${u}` });
       continue;
     }
-    if (u.startsWith("http://")) {
+    if (/^http:\/\//i.test(u)) {
       warnings.push({ code: "insecure_http", url: u, message: `Non-HTTPS citation URL: ${u}` });
     }
     uniqueExternal.add(normalizeUrl(u));
@@ -432,6 +493,13 @@ export async function auditReport({
     ...(Array.isArray(priorPaths) ? priorPaths : priorPaths ? [priorPaths] : []),
     ...(priorReportPath ? [priorReportPath] : []),
   ].filter(Boolean);
+
+  if (noteInputs.length === 0 && priorInputs.length > 0) {
+    warnings.push({
+      code: "prior_without_notes",
+      message: "--prior was supplied without --notes; cross-checking against notes was skipped",
+    });
+  }
 
   if (noteInputs.length > 0) {
     const allowedUrls = new Set();

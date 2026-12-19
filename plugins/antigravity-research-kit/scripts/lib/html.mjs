@@ -1,4 +1,5 @@
 // Zero-dependency HTML metadata extractor, anti-bot detector, and HTML-to-Markdown converter.
+import { randomBytes } from "node:crypto";
 
 const NAMED_ENTITIES = {
   amp: "&",
@@ -49,15 +50,32 @@ export function parseAttributes(tagStr) {
   return attrs;
 }
 
+function isValidIsoDate(iso) {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return !Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === iso;
+}
+
 export function normalizeDateString(raw) {
   if (!raw || typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.length < 6 || /^\d+$/.test(trimmed)) return null;
   const isoMatch = trimmed.match(/(\d{4}-\d{2}-\d{2})/);
-  if (isoMatch) return isoMatch[1];
+  if (isoMatch) {
+    return isValidIsoDate(isoMatch[1]) ? isoMatch[1] : null;
+  }
   const parsed = Date.parse(trimmed);
   if (!Number.isNaN(parsed)) {
-    return new Date(parsed).toISOString().slice(0, 10);
+    const dt = new Date(parsed);
+    const year = dt.getUTCFullYear();
+    if (year >= 1900 && year <= 2100) {
+      return dt.toISOString().slice(0, 10);
+    }
   }
   return null;
 }
@@ -96,10 +114,12 @@ export function extractMetadata(html, pageUrl) {
     author: null,
   };
 
-  // JSON-LD extraction (before stripping scripts)
-  const ldRe = /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  const withoutComments = String(html || "").replace(/<!--[\s\S]*?-->/g, "");
+
+  // JSON-LD extraction (supports optional `; charset=...` parameters)
+  const ldRe = /<script\b[^>]*type=["']application\/ld\+json(?:\s*;[^"']*)?["'][^>]*>([\s\S]*?)<\/script>/gi;
   let m;
-  while ((m = ldRe.exec(html)) !== null) {
+  while ((m = ldRe.exec(withoutComments)) !== null) {
     try {
       const parsed = JSON.parse(m[1].trim());
       walkJsonLd(parsed, meta);
@@ -108,8 +128,9 @@ export function extractMetadata(html, pageUrl) {
     }
   }
 
-  // <title>
-  const titleMatch = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  // <title> (ignore comments and <svg>/<template>/<noscript> subtrees)
+  const cleanForTitle = withoutComments.replace(/<(svg|template|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  const titleMatch = cleanForTitle.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
   if (titleMatch) {
     const t = decodeHtmlEntities(titleMatch[1].replace(/\s+/g, " ").trim());
     if (t) meta.title = t;
@@ -117,7 +138,7 @@ export function extractMetadata(html, pageUrl) {
 
   // <link rel="canonical"> — strictly http/https only
   const linkRe = /<link\b[^>]*>/gi;
-  while ((m = linkRe.exec(html)) !== null) {
+  while ((m = linkRe.exec(withoutComments)) !== null) {
     const attrs = parseAttributes(m[0]);
     if (attrs.rel && attrs.rel.toLowerCase().split(/\s+/).includes("canonical") && attrs.href) {
       try {
@@ -155,7 +176,7 @@ export function extractMetadata(html, pageUrl) {
   ]);
 
   const metaRe = /<meta\b[^>]*>/gi;
-  while ((m = metaRe.exec(html)) !== null) {
+  while ((m = metaRe.exec(withoutComments)) !== null) {
     const attrs = parseAttributes(m[0]);
     const key = (attrs.property || attrs.name || attrs.itemprop || "").toLowerCase();
     const content = attrs.content ? attrs.content.trim() : "";
@@ -176,7 +197,7 @@ export function extractMetadata(html, pageUrl) {
 
   // Fallback: first <time datetime="...">
   if (!meta.publishedAt) {
-    const timeMatch = html.match(/<time\b[^>]*datetime=["']([^"']+)["'][^>]*>/i);
+    const timeMatch = withoutComments.match(/<time\b[^>]*datetime=["']([^"']+)["'][^>]*>/i);
     if (timeMatch) {
       meta.publishedAt = normalizeDateString(timeMatch[1]);
     }
@@ -233,10 +254,65 @@ export function detectBlockReason(status, html, extractedText = "") {
   return null;
 }
 
+const HIDDEN_STYLE_RE =
+  /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?|font-size\s*:\s*0(?:px|em|rem|%)?)\s*(?:!important)?\s*(?:;|$)/i;
+const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+
+function isHiddenOpenTag(rawAttrs) {
+  if (!rawAttrs) return false;
+  if (/(?:^|\s)hidden(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)|(?=\s|$))/i.test(rawAttrs)) {
+    return true;
+  }
+  const attrs = parseAttributes(rawAttrs);
+  if (attrs["aria-hidden"] && attrs["aria-hidden"].trim().toLowerCase() === "true") {
+    return true;
+  }
+  if (attrs.style && HIDDEN_STYLE_RE.test(attrs.style)) {
+    return true;
+  }
+  return false;
+}
+
+// O(N) nesting-aware removal of visually hidden DOM subtrees (defense-in-depth against hidden CSS prompt injection).
+function stripHiddenElements(html) {
+  const tagRe = /<(\/)?([a-zA-Z][a-zA-Z0-9-]*)(\s[^<>]*)?>/g;
+  let out = "";
+  let cursor = 0;
+  let m;
+
+  while ((m = tagRe.exec(html)) !== null) {
+    const isClose = Boolean(m[1]);
+    const tag = m[2].toLowerCase();
+    const rawAttrs = m[3] || "";
+    if (isClose || !isHiddenOpenTag(rawAttrs)) continue;
+
+    out += html.slice(cursor, m.index);
+    const selfClosing = rawAttrs.trimEnd().endsWith("/") || VOID_TAGS.has(tag);
+    if (selfClosing) {
+      cursor = tagRe.lastIndex;
+      continue;
+    }
+
+    let depth = 1;
+    let inner;
+    while (depth > 0 && (inner = tagRe.exec(html)) !== null) {
+      if (inner[2].toLowerCase() !== tag) continue;
+      if (inner[1]) depth--;
+      else if (!(inner[3] || "").trimEnd().endsWith("/")) depth++;
+    }
+    out += "\n";
+    cursor = depth === 0 ? tagRe.lastIndex : html.length;
+  }
+
+  if (cursor < html.length) out += html.slice(cursor);
+  return out;
+}
+
 function stripNonVisual(html) {
-  return html
+  const noComments = html
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<(script|style|noscript|template|svg|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi, "\n");
+  return stripHiddenElements(noComments);
 }
 
 function pickMainRegion(cleanHtml) {
@@ -273,21 +349,31 @@ export function htmlToMarkdown(html, baseUrl) {
       return plainLen > 400 ? inner : "\n";
     });
 
-  // Preserve <pre> and inline <code> via placeholders so tag-stripping never destroys `<T>` / `<div>`.
-  const tokens = [];
-  const stash = (value) => {
-    const idx = tokens.push(value) - 1;
-    return `@@TOKEN_${idx}@@`;
+  // Preserve <pre> and inline <code> with per-invocation random sentinel tokens so webpage text
+  // (e.g. literal `@@TOKEN_0@@`) can never collide, and restore <pre> AFTER whitespace normalization
+  // so code indentation and ASCII tables stay intact.
+  const nonce = randomBytes(6).toString("hex");
+  const preTokens = [];
+  const inlineTokens = [];
+  const stashPre = (value) => {
+    const idx = preTokens.push(value) - 1;
+    return `\u0000PRE_${nonce}_${idx}\u0000`;
+  };
+  const stashInline = (value) => {
+    const idx = inlineTokens.push(value) - 1;
+    return `\u0000CODE_${nonce}_${idx}\u0000`;
   };
 
   region = region.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, inner) => {
-    const stripped = decodeHtmlEntities(inner.replace(/<[^>]+>/g, "")).replace(/\r\n/g, "\n").trim();
-    return `\n${stash(`\n\`\`\`\n${stripped}\n\`\`\`\n`)}\n`;
+    const stripped = decodeHtmlEntities(inner.replace(/<[^>]+>/g, ""))
+      .replace(/\r\n/g, "\n")
+      .replace(/^\n+|\n+$/g, "");
+    return `\n\n${stashPre(`\`\`\`\n${stripped}\n\`\`\``)}\n\n`;
   });
 
   region = region.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
     const text = decodeHtmlEntities(inner.replace(/<[^>]+>/g, "")).trim();
-    return text ? stash(`\`${text}\``) : "";
+    return text ? stashInline(`\`${text}\``) : "";
   });
 
   // Headings (keep entities intact until the single post-strip decode pass)
@@ -350,16 +436,24 @@ export function htmlToMarkdown(html, baseUrl) {
   // Single decode pass so &lt;string&gt; survives intact as <string>
   region = decodeHtmlEntities(region);
 
-  // Restore pre-decoded code tokens (run twice in case a token sits inside another container)
-  region = region.replace(/@@TOKEN_(\d+)@@/g, (_, idx) => tokens[Number(idx)] ?? "");
+  const inlineRe = new RegExp(`\\u0000CODE_${nonce}_(\\d+)\\u0000`, "g");
+  const preRe = new RegExp(`\\u0000PRE_${nonce}_(\\d+)\\u0000`, "g");
 
-  return region
+  // Restore inline code tokens before prose whitespace cleanup
+  region = region.replace(inlineRe, (_, idx) => inlineTokens[Number(idx)] ?? "");
+
+  region = region
     .replace(/\r\n/g, "\n")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n[ \t]+/g, "\n")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+
+  // Restore <pre> fenced blocks AFTER whitespace normalization so indentation stays intact
+  region = region.replace(preRe, (_, idx) => preTokens[Number(idx)] ?? "");
+
+  return region;
 }
 
 export function extractHtmlDocument(html, pageUrl, { status = 200, maxChars = 12000 } = {}) {

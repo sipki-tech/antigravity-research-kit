@@ -4,6 +4,81 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.1.2] — 2026-12-19
+
+Urgent reliability, security, and parser hotfix for `v0.1.1` across SSRF
+transport, host-throttled URL auditing, source collectors, and subagent prompt
+hardening.
+
+### Fixed
+
+- **Premature silent exit in `runHostThrottledPool` (`scripts/lib/audit.mjs`):**
+  removed `timer.unref?.()` on the per-host delay timer so Node.js no longer
+  exits with status `0` and empty stdout when all active requests complete
+  faster than `hostDelayMs` while same-host URLs remain queued.
+- **DNS-rebinding TOCTOU SSRF guard (`scripts/lib/fetch.mjs`, `ssrf.mjs`):**
+  replaced unpinned `globalThis.fetch` default with a zero-dependency
+  `node:http`/`node:https` transport (`pinnedHttpFetch` + `createPinnedLookup`)
+  that connects exclusively to the validated IP addresses returned by
+  `assertSafeUrl`, preserves TLS SNI (`servername`), handles `gzip`/`deflate`/`br`
+  with wire/output byte caps, and blocks additional reserved IP ranges
+  (`192.88.99.0/24`, `3fff::/20`, `2001:10::/28`, `2001:20::/28`).
+- **Deterministic network/TLS error classification (`scripts/lib/fetch.mjs`):**
+  stopped matching `fetch failed` unconditionally as transient so `ECONNREFUSED`
+  and expired/invalid TLS certificates fail immediately as `dead_link` instead
+  of retrying and downgrading to `url_check_transient`; preserved `err.cause?.code`
+  and `err.cause?.message` via `formatNetworkError()`.
+- **Redirect, canonical URL, charset, and header fixes (`scripts/lib/fetch.mjs`):**
+  marked stuck Google grounding redirects and headerless `3xx` responses as
+  `ok: false`; validated `<link rel="canonical">` against private/grounding/credential
+  URLs; respected `Content-Type` `charset=` via `TextDecoder`; fixed
+  case-insensitive header overrides; synced `DEFAULT_USER_AGENT` directly from
+  `plugin.json`.
+- **Markdown citation parser & symlink safety (`scripts/lib/audit.mjs`):**
+  stopped `(url)` parsing on newlines so unclosed parens cannot swallow
+  following paragraphs; implemented CommonMark multi-backtick inline code span
+  stripping and matching fence lengths; excluded `|` and unbalanced `}` from
+  bare URLs; flagged `javascript:`/`data:`/`vbscript:` (`unsafe_link_scheme`)
+  and scheme typos/`www.` (`malformed_url`); fixed case-insensitive `HTTP://`;
+  warned on `--prior` without `--notes`; guarded `collectMarkdownFiles` against
+  symlink loops.
+- **HTML converter & metadata extractor (`scripts/lib/html.mjs`):** preserved
+  `<pre>` indentation by restoring `<pre>` blocks after whitespace cleanup with
+  per-call random sentinel tokens (preventing `@@TOKEN_0@@` collisions);
+  ignored HTML comments and `<svg>`/`<template>` when extracting `<title>`;
+  accepted JSON-LD `; charset=...` parameters; validated calendar dates in
+  `normalizeDateString()`; stripped visually hidden DOM subtrees
+  (`display:none`, `visibility:hidden`, `opacity:0`, `font-size:0`, `hidden`,
+  `aria-hidden="true"`).
+- **Primary-source collectors (`scripts/lib/sources.mjs`):**
+  - Removed silent `gh auth token` invocation (uses explicit
+    `GITHUB_TOKEN`/`GH_TOKEN` only, retries unauthenticated on HTTP `401`,
+    fetches `per_page=30` issues before PR filtering, and surfaces partial
+    `/releases`/`/issues` failures in `warnings[]`).
+  - Upgraded arXiv `absUrl`/`pdfUrl` from `http://` to `https://`, detected
+    HTTP-200 arXiv error entries, validated `--sort`, and preserved `AND`/`OR`/
+    `ANDNOT` operators in `buildArxivSearchQuery()`.
+  - Fixed entity-encoded HTML leakage in RSS/Atom summaries, empty Atom `<feed>`
+    format detection, `javascript:` URL filtering, and npm packument failure
+    warnings.
+- **CLI & skill/subagent hardening (`scripts/research-cli.mjs`, `skills/*/SKILL.md`,
+  `agents/*.md`):** wrapped `fetch` text in `<<<UNTRUSTED_WEB_CONTENT>>>`
+  boundaries and added explicit indirect prompt-injection guardrails to
+  `research-scout` and `research-verifier`; switched `<CLI>` fallback from
+  quoted `"~/.gemini/..."` to `$HOME/.gemini/...` and absolute `<PLUGIN_ROOT>`
+  references; added non-interactive `agy 1.6.0` fallbacks for `ask_question` /
+  `update_steps`; added host-throttling to `resolve`, strict integer CLI
+  validation, and Windows case-insensitive `isMainModule`; synced `README.md`,
+  `SECURITY.md`, scorecard `Transient` counts, and pinned CI `meta-kit` checkout
+  to `v0.7.1`.
+
+### Backlog
+
+- Optional within-dossier HTTP/DNS cache across parallel `research-scout` runs.
+- Russian documentation mirror (`README.ru.md`) in strict EN/RU lockstep.
+- Optional `--check-urls` summary grouped by host for very large (`200+` URL)
+  audits.
+
 ## [0.1.1] — 2026-12-18
 
 Production hardening from 9 real multi-agent research runs (`140–285` citations

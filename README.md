@@ -62,7 +62,7 @@ Verify the install:
 
 ```bash
 agy plugin list
-# antigravity-research-kit (enabled, 0.1.0) — 3 skills, 3 agents
+# antigravity-research-kit (enabled, 0.1.2) — 3 skills, 3 agents
 ```
 
 Optional shell helpers (add to `~/.zshrc` or `~/.bashrc`):
@@ -123,10 +123,10 @@ All three subagents follow strict `agy 1.5.18+` contracts: `subagent: true`, `ma
 
 | Depth | Pipeline | Best for |
 |---|---|---|
-| **`quick`** | 1–2 `research-scout` → `research-writer` → `audit` | Focused factual lookups with verified citations |
+| **`quick`** | 1–2 `research-scout` → `research-writer` → `audit --check-urls` | Focused factual lookups with verified citations |
 | **`standard`** *(default)* | 3–4 parallel `research-scout` → (max 1 gap round) → `research-writer` → `audit --check-urls` | Everyday deep research, market briefs, literature reviews |
 | **`deep`** | 4–6 parallel `research-scout` → (max 1 gap round) → **`research-verifier`** → `research-writer` → `audit --check-urls` | High-stakes architecture bets, due diligence, disputed topics |
-| **`hybrid`** *(optional)* | Local primary-source scouts + `gemini-api` managed Deep Research in parallel → `research-verifier` → `research-writer` → `audit` | Maximum web breadth cross-checked against hard primary APIs |
+| **`hybrid`** *(optional)* | Local primary-source scouts + `gemini-api` managed Deep Research in parallel → `research-verifier` → `research-writer` → `audit --check-urls` | Maximum web breadth cross-checked against hard primary APIs |
 
 **Profiles (`skills/deep-research/references/profiles.md`):** `narrative` (default essay prose) · `comparison-adr` (metrics table + Decision Matrix + ADR) · `market-brief` · `strategic-decision`.
 
@@ -134,7 +134,7 @@ All three subagents follow strict `agy 1.5.18+` contracts: `subagent: true`, `ma
 
 ## Bundled Zero-Dependency CLI (`research-cli.mjs`)
 
-Pure Node.js `>= 20` (`node:util`, `node:dns/promises`, built-in `fetch`, zero `node_modules`).
+Pure Node.js `>= 20` (`node:http`, `node:https`, `node:zlib`, `node:dns/promises`, `node:util`, zero `node_modules`).
 
 | Subcommand | What it does |
 |---|---|
@@ -142,7 +142,7 @@ Pure Node.js `>= 20` (`node:util`, `node:dns/promises`, built-in `fetch`, zero `
 | `list [--dir <path>] [--json]` | Lists existing research dossiers and reports for incremental follow-ups |
 | `resolve <url...> [--json]` | Unwraps Google grounding redirects (`vertexaisearch.cloud.google.com/grounding-api-redirect/...`) to canonical URLs (`HEAD` → `Range` → plain `GET` fallback) |
 | `fetch <url> [--max-chars 12000] [--json]` | SSRF-safe full-page fetch → clean Markdown (preserving inline `<code>` / `<pre>` generics), `<title>`, canonical URL, `<meta>` / JSON-LD dates, and honest paywall/anti-bot detection |
-| `source github <owner/repo \| --search q>` | Repo health, latest 5 releases, top open issues (auto-uses `GITHUB_TOKEN` or `gh auth token` if present, else public API) |
+| `source github <owner/repo \| --search q>` | Repo health, latest 5 releases, top open issues (public API by default; optionally uses explicit `GITHUB_TOKEN`/`GH_TOKEN` with `401` anonymous fallback; never reads `gh auth token`) |
 | `source arxiv <query> [--limit 8] [--sort relevance\|submitted]` | `AND`-tokenized arXiv Atom API search (title, authors, dates, abs/PDF URLs, abstract) |
 | `source hn <query> [--limit 10] [--after YYYY-MM-DD]` | Hacker News Algolia story search with exact timestamps, points, and comment counts |
 | `source npm <pkg>` / `source pypi <pkg>` | Lightweight `/latest` npm + weekly downloads (works on giant packuments like `typescript` and scoped `@types/node`) and PyPI registry metadata |
@@ -166,6 +166,7 @@ Pure Node.js `>= 20` (`node:util`, `node:dns/promises`, built-in `fetch`, zero `
     "liveChecked": 76,
     "liveOk": 76,
     "liveBlocked": 0,
+    "liveTransient": 0,
     "liveDead": 0,
     "errorCount": 0,
     "warningCount": 0
@@ -218,7 +219,7 @@ antigravity-research-kit/
 ## Security & Footprint Guarantees
 
 - **Zero global intrusion:** ships **no `hooks.json`**, **no `always_on` rules**, **no `mcp_config.json`**, and **zero npm dependencies**.
-- **Defense-in-depth SSRF guard (`ssrf.mjs` + `fetch.mjs`):** blocks `localhost`, private IPv4/128-bit IPv6 ranges (including loopback, RFC1918, cloud metadata `169.254.169.254`, IPv4-mapped/compatible/translated, NAT64, 6to4), non-HTTP protocols, and embedded credentials; re-validates every redirect hop; strips `Authorization`, `Cookie`, and `Proxy-Authorization` on cross-origin redirects; enforces a shared deadline across redirect hops and a strict streaming byte cap.
+- **Defense-in-depth SSRF guard (`ssrf.mjs` + `fetch.mjs`):** blocks `localhost`, private/reserved IPv4 and 128-bit IPv6 ranges (including loopback, RFC1918, cloud metadata `169.254.169.254`, IPv4-mapped/compatible/translated, NAT64, 6to4, ORCHID, RFC 9637), non-HTTP protocols, and embedded credentials; closes DNS-rebinding TOCTOU via IP-pinned `node:http`/`node:https` sockets with TLS SNI; re-validates every redirect hop; strips `Authorization`, `Cookie`, and `Proxy-Authorization` on cross-origin redirects; enforces a shared deadline and strict wire/decompressed byte caps.
 - **Anti-bot & paywall honesty:** never attempts to bypass CAPTCHAs, Turnstile, or paywalls — reports `403`/`429`/interstitials cleanly so scouts log them transparently as `Gaps`.
 
 ---

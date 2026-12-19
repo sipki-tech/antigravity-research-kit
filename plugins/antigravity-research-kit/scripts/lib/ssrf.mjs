@@ -56,6 +56,7 @@ export function isPrivateIpv4(ip) {
   if (first === 172 && second >= 16 && second <= 31) return true; // 172.16.0.0/12
   if (first === 192 && second === 0 && third === 0) return true; // 192.0.0.0/24
   if (first === 192 && second === 0 && third === 2) return true; // 192.0.2.0/24 TEST-NET-1
+  if (first === 192 && second === 88 && third === 99) return true; // 192.88.99.0/24 6to4 relay anycast (RFC 7526)
   if (first === 192 && second === 168) return true; // 192.168.0.0/16
   if (first === 198 && (second === 18 || second === 19)) return true; // 198.18.0.0/15
   if (first === 198 && second === 51 && third === 100) return true; // TEST-NET-2
@@ -130,15 +131,18 @@ export function isPrivateIpv6(rawIp) {
   }
   // 100::/64 — discard-only prefix (RFC 6666)
   if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
-  // 2001::/32 (Teredo), 2001:2::/48 (benchmarking), 2001:db8::/32 (documentation)
+  // 2001::/32 (Teredo), 2001:2::/48 (benchmarking), 2001:10::/28 & 2001:20::/28 (ORCHID), 2001:db8::/32 (doc)
   if (g[0] === 0x2001) {
     if (g[1] === 0x0000 || g[1] === 0x0db8) return true;
     if (g[1] === 0x0002 && g[2] === 0x0000) return true;
+    if ((g[1] & 0xfff0) === 0x0010 || (g[1] & 0xfff0) === 0x0020) return true;
   }
   // 2002::/16 — 6to4 (embeds IPv4 in g[1], g[2])
   if (g[0] === 0x2002) {
     return isPrivateIpv4(twoHextetsToIpv4(g[1], g[2]));
   }
+  // 3fff::/20 — documentation (RFC 9637)
+  if (g[0] === 0x3fff && g[1] < 0x1000) return true;
   // fc00::/7 — unique local addresses
   if ((g[0] & 0xfe00) === 0xfc00) return true;
   // fe80::/10 — link-local; fec0::/10 — deprecated site-local
@@ -226,6 +230,23 @@ export function isGroundingRedirect(rawUrl) {
   } catch {
     return false;
   }
+}
+
+export function isSafeCanonicalCandidate(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  if (url.username || url.password) return false;
+  if (isGroundingRedirect(rawUrl)) return false;
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (isBlockedHostname(host)) return false;
+  if (isIP(host) && isPrivateIp(host)) return false;
+  return true;
 }
 
 const GOOGLE_LOCALE_HOSTS = new Set([

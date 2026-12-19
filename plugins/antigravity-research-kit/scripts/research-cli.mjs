@@ -3,7 +3,7 @@
 import { realpathSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { auditReport } from "./lib/audit.mjs";
+import { auditReport, runHostThrottledPool } from "./lib/audit.mjs";
 import { initDossier, listDossiers } from "./lib/dossier.mjs";
 import { fetchPage, resolveUrl } from "./lib/fetch.mjs";
 import {
@@ -19,7 +19,9 @@ export function isMainModule(metaUrl) {
   const entry = process.argv[1];
   if (!entry) return false;
   try {
-    return realpathSync(fileURLToPath(metaUrl)) === realpathSync(entry);
+    const a = realpathSync(fileURLToPath(metaUrl));
+    const b = realpathSync(entry);
+    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
   } catch {
     return false;
   }
@@ -35,7 +37,7 @@ Commands:
   list [--dir <path>] [--json]
       List existing research dossiers and reports ($DEEP_RESEARCH_DIR or cwd by default).
 
-  resolve <url...> [--json]
+  resolve <url...> [--concurrency <n>] [--per-host <n>] [--retries <n>] [--host-delay <ms>] [--timeout <ms>] [--json]
       Unwrap Google grounding redirects and resolve canonical URLs (SSRF-safe).
 
   fetch <url> [--max-chars <n>] [--timeout <ms>] [--json]
@@ -66,7 +68,12 @@ function formatFetchText(res) {
   if (res.modifiedAt) lines.push(`modified: ${res.modifiedAt}`);
   if (res.author) lines.push(`author: ${res.author}`);
   if (res.blocked) lines.push(`blocked: true (${res.reason})`);
-  lines.push("---", res.text || "");
+  lines.push(
+    "---",
+    `<<<UNTRUSTED_WEB_CONTENT url="${res.finalUrl}">>>`,
+    res.text || "",
+    "<<<END_UNTRUSTED_WEB_CONTENT>>>",
+  );
   return `${lines.join("\n")}\n`;
 }
 
@@ -81,6 +88,12 @@ function formatAuditText(res) {
   for (const w of res.warnings) lines.push(`WARN  [${w.code}] ${w.message}`);
   lines.push(res.ok ? "audit: PASS" : `audit: FAIL (${res.errors.length} error(s), ${res.warnings.length} warning(s))`);
   return `${lines.join("\n")}\n`;
+}
+
+function usageError(message) {
+  const err = new Error(message);
+  err.exitCode = 2;
+  return err;
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -129,14 +142,18 @@ export async function main(argv = process.argv.slice(2)) {
 
   const asInt = (v, fallback) => {
     if (v === undefined) return fallback;
-    const n = Number.parseInt(v, 10);
-    if (!Number.isFinite(n) || n <= 0) throw new Error(`Expected positive integer, got "${v}"`);
+    const s = String(v).trim();
+    if (!/^\d+$/.test(s)) throw usageError(`Expected positive integer, got "${v}"`);
+    const n = Number(s);
+    if (!Number.isSafeInteger(n) || n <= 0) throw usageError(`Expected positive integer, got "${v}"`);
     return n;
   };
   const asNonNegInt = (v, fallback) => {
     if (v === undefined) return fallback;
-    const n = Number.parseInt(v, 10);
-    if (!Number.isFinite(n) || n < 0) throw new Error(`Expected non-negative integer, got "${v}"`);
+    const s = String(v).trim();
+    if (!/^\d+$/.test(s)) throw usageError(`Expected non-negative integer, got "${v}"`);
+    const n = Number(s);
+    if (!Number.isSafeInteger(n) || n < 0) throw usageError(`Expected non-negative integer, got "${v}"`);
     return n;
   };
 
@@ -177,11 +194,21 @@ export async function main(argv = process.argv.slice(2)) {
 
     if (cmd === "resolve") {
       if (positionals.length === 0) {
-        process.stderr.write("usage: research-cli resolve <url...> [--json]\n");
+        process.stderr.write(
+          "usage: research-cli resolve <url...> [--concurrency <n>] [--per-host <n>] [--retries <n>] [--host-delay <ms>] [--timeout <ms>] [--json]\n",
+        );
         return 2;
       }
       const timeoutMs = asInt(values.timeout, 15000);
-      const results = await Promise.all(positionals.map((u) => resolveUrl(u, { timeoutMs })));
+      const concurrency = asInt(values.concurrency, 5);
+      const perHostConcurrency = asInt(values["per-host"], 2);
+      const retries = asNonNegInt(values.retries, 2);
+      const hostDelayMs = asNonNegInt(values["host-delay"], 150);
+      const results = await runHostThrottledPool(
+        positionals,
+        { concurrency, perHostConcurrency, hostDelayMs },
+        (u) => resolveUrl(u, { timeoutMs, retries }),
+      );
       if (values.json) printJson(results.length === 1 ? results[0] : results);
       else {
         for (const r of results) {
@@ -195,7 +222,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (cmd === "fetch") {
       const url = positionals[0];
       if (!url) {
-        process.stderr.write("usage: research-cli fetch <url> [--max-chars <n>] [--json]\n");
+        process.stderr.write("usage: research-cli fetch <url> [--max-chars <n>] [--timeout <ms>] [--json]\n");
         return 2;
       }
       const res = await fetchPage(url, {
@@ -262,7 +289,7 @@ export async function main(argv = process.argv.slice(2)) {
     return 2;
   } catch (err) {
     process.stderr.write(`error: ${err.message}\n`);
-    return 1;
+    return err.exitCode ?? 1;
   }
 }
 

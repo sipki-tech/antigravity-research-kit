@@ -23,26 +23,26 @@ Keep your own context clean: **never conduct web research or write report prose 
 
 ## Locate Bundled CLI
 
-Derive `<PLUGIN_ROOT>` from this skill's path (three levels up from `skills/deep-research/SKILL.md`), falling back to `~/.gemini/config/plugins/antigravity-research-kit` or `.agents/plugins/antigravity-research-kit`. Set:
+Derive `<PLUGIN_ROOT>` as an **absolute path** from this skill's path (three levels up from `skills/deep-research/SKILL.md`), falling back to `$HOME/.gemini/config/plugins/antigravity-research-kit` or `<workspace>/.agents/plugins/antigravity-research-kit` (never pass literal `~` inside double quotes — POSIX shells do not expand `"~"`). Set:
 
 ```text
 <CLI> = <PLUGIN_ROOT>/scripts/research-cli.mjs
 ```
 
-Pass the exact absolute `<CLI>` path to every `research-scout` and `research-verifier` prompt.
+Pass the exact expanded absolute `<CLI>` path to every `research-scout` and `research-verifier` prompt.
 
 ## Instructions
 
-1. **Clarify only when material:** read the user's request for ambiguities that would genuinely change the research (ambiguous acronyms/entities, missing region/jurisdiction, unclear time window or target decision). If needed, ask **once** via `ask_question`; otherwise proceed directly.
+1. **Clarify only when material:** read the user's request for ambiguities that would genuinely change the research (ambiguous acronyms/entities, missing region/jurisdiction, unclear time window or target decision). If needed and `ask_question` is available in this session, ask **once** via `ask_question`; in non-interactive sessions (`agy -p` or subagents where interactive tools are omitted by default in `agy 1.6.0`), state assumptions explicitly and proceed directly.
 2. **Choose depth & profile:**
    - **Depth:** `quick` (1–2 scouts → writer → `audit`), `standard` *(default: 3–4 scouts → writer → `audit --check-urls`)*, `deep` (4–6 scouts → `research-verifier` → writer → `audit --check-urls`), or `hybrid` *(optional: if the user requests Gemini managed Deep Research alongside local primary sources and `gemini-api` is configured per the `gemini-api-cli` skill, launch a background Deep Research run in parallel with local scouts and cross-check both via `research-verifier`; if `gemini-api` is unavailable or unconfigured, fall back cleanly to `deep` mode and note that to the user)*.
-   - **Profile:** pick from `references/profiles.md` (`narrative` default, `comparison-adr`, `market-brief`, `strategic-decision`).
+   - **Profile:** pick from `<PLUGIN_ROOT>/skills/deep-research/references/profiles.md` (`narrative` default, `comparison-adr`, `market-brief`, `strategic-decision`).
 3. **Inspect prior research & initialize dossier:**
    - Run `node "<CLI>" list --json` to detect earlier research in `research_notes/` and `reports/` (defaults to `$DEEP_RESEARCH_DIR` if set, otherwise cwd; pass `--dir <path>` only if the user requested a specific folder).
    - Choose a concise, specific title in the user's language (3–6 words, `<= 50` chars, sentence case, Unicode letters allowed, no path punctuation).
    - If extending/updating an earlier topic, pick a distinct title naming what changed (never reuse or overwrite an existing folder), note the prior report & notes paths for the writer, and decompose **only the delta** for scouts.
    - Run `node "<CLI>" init "<title>" --json` to create `research_notes/<title>/` and `reports/`.
-4. **Track progress cleanly:** call `update_steps` with 4–6 plain user-facing steps (e.g., `"Investigate key research angles"`, `"Verify citations and counter-evidence"`, `"Synthesize final report"` — avoid internal subagent jargon).
+4. **Track progress cleanly:** if `update_steps` is available, call it with 4–6 plain user-facing steps (e.g., `"Investigate key research angles"`, `"Verify citations and counter-evidence"`, `"Synthesize final report"` — avoid internal subagent jargon); skip it in non-interactive sessions.
 5. **Decompose MECE & launch parallel scouts in ONE turn:**
    - Split into mutually exclusive, collectively exhaustive angles: `1` (focused factual), `3` (standard angles), `4` (evaluation criteria), `5` (regions/entities/domains), `6+` (broad comparative matrix). Default to **3** when in doubt.
    - Call `invoke_subagent` with `TypeName: "research-scout"` for **all angles in parallel in a single turn**. Each prompt MUST include:
@@ -59,7 +59,7 @@ Pass the exact absolute `<CLI>` path to every `research-scout` and `research-ver
 8. **Synthesize final report:**
    - Invoke `research-writer` passing:
      - Full original user question (including any follow-up clarifications)
-     - Assigned profile (`narrative` | `comparison-adr` | `market-brief` | `strategic-decision`) and key rules from `references/profiles.md`
+     - Assigned profile (`narrative` | `comparison-adr` | `market-brief` | `strategic-decision`) and key rules from `<PLUGIN_ROOT>/skills/deep-research/references/profiles.md`
      - Exact list of all note file paths in `<notesDir>` (including `_verification.md` if created)
      - Prior report & prior notes paths if extending earlier research (otherwise `"none"`)
      - Exact output path: `<reportPath>` (`reports/<title>.md`)
