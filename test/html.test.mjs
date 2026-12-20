@@ -111,4 +111,10 @@ test("extractHtmlDocument preserves <pre> indentation, avoids token collisions, 
   assert.equal(normalizeDateString("1"), null);
   assert.equal(normalizeDateString("2026"), null);
   assert.equal(normalizeDateString("2026-11-18"), "2026-11-18");
+
+  // JS-rendered SPA shell detection without false-positiving on hydrated pages
+  const spaShell = `<!doctype html><html><head><title>App</title><script src="/a.js"></script><script src="/b.js"></script></head><body><div id="root"></div><noscript>You need to enable JavaScript to run this app.</noscript></body></html>`;
+  assert.equal(detectBlockReason(200, spaShell, ""), "js_rendered_spa");
+  const hydratedApp = `${spaShell.replace('<div id="root"></div>', `<div id="root"><p>${"Detailed server-rendered documentation content. ".repeat(10)}</p></div>`)}`;
+  assert.equal(detectBlockReason(200, hydratedApp, "Detailed server-rendered documentation content. ".repeat(10)), null);
 });

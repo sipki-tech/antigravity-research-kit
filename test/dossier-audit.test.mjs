@@ -30,6 +30,7 @@ test("initDossier creates Unicode dossier non-destructively and lists prior runs
   try {
     const first = initDossier(tmp, "Обзор рынка LLM 2026");
     assert.equal(first.existingDossiers.length, 0);
+    assert.equal(first.cacheDir, join(first.notesDir, "_cache"));
     writeFileSync(join(first.notesDir, "angle1.md"), "# Angle 1\n");
     writeFileSync(first.reportPath, "# Report\n");
 
@@ -398,6 +399,54 @@ test("auditReport catches newline-unclosed links, multi-backtick code spans, 4-t
       encoding: "utf8",
     });
     assert.equal(badLimit.status, 2);
+
+    // Zero citations fails by default and downgrades to warning with allowZeroCitations
+    const zeroReport = join(d.reportsDir, "Zero.md");
+    writeFileSync(zeroReport, "# Uncited Essay\n\nLots of claims without a single external URL.\n");
+    const zeroFail = await auditReport({ reportPath: zeroReport });
+    assert.equal(zeroFail.ok, false);
+    assert.ok(zeroFail.errors.some((e) => e.code === "zero_citations"));
+
+    const zeroAllowed = await auditReport({ reportPath: zeroReport, allowZeroCitations: true });
+    assert.equal(zeroAllowed.ok, true);
+    assert.ok(zeroAllowed.warnings.some((w) => w.code === "zero_citations"));
+
+    // hostSummary aggregates live checks per host sorted by dead -> transient -> blocked -> total
+    const multiReport = join(d.reportsDir, "Hosts.md");
+    writeFileSync(
+      multiReport,
+      [
+        "# Multi Host",
+        "- [A](https://ok.real-site.test/1)",
+        "- [B](https://ok.real-site.test/2)",
+        "- [C](https://dead.real-site.test/404)",
+      ].join("\n"),
+    );
+    const hostRes = await auditReport({
+      reportPath: multiReport,
+      checkUrls: true,
+      hostDelayMs: 0,
+      retries: 0,
+      lookupImpl: PUBLIC_LOOKUP,
+      fetchImpl: async (u) => new Response(null, { status: u.includes("dead.") ? 404 : 200 }),
+    });
+    assert.equal(hostRes.stats.uniqueHosts, 2);
+    assert.deepEqual(hostRes.hostSummary[0], {
+      host: "dead.real-site.test",
+      total: 1,
+      ok: 0,
+      blocked: 0,
+      transient: 0,
+      dead: 1,
+    });
+    assert.deepEqual(hostRes.hostSummary[1], {
+      host: "ok.real-site.test",
+      total: 2,
+      ok: 2,
+      blocked: 0,
+      transient: 0,
+      dead: 0,
+    });
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

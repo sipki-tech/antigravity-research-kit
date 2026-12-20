@@ -9,7 +9,9 @@ import {
   isTransientNetworkError,
   parseRetryAfterMs,
   pinnedHttpFetch,
+  proxiedHttpFetch,
   readBodyLimited,
+  resolveProxyForUrl,
   resolveUrl,
   safeFetchWithRedirects,
 } from "../plugins/antigravity-research-kit/scripts/lib/fetch.mjs";
@@ -193,6 +195,12 @@ test("fetchPage preserves fallback canonicalUrl, rejects non-HTTP canonical href
     if (url.endsWith("/paper.pdf")) {
       return new Response("%PDF-1.7 binary", { status: 200, headers: { "content-type": "application/pdf" } });
     }
+    if (url.endsWith("/logo.png")) {
+      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    }
     return new Response("hello markdown", { status: 200, headers: { "content-type": "text/markdown" } });
   };
 
@@ -211,7 +219,11 @@ test("fetchPage preserves fallback canonicalUrl, rejects non-HTTP canonical href
 
   const pdfRes = await fetchPage("https://blog.example.org/paper.pdf", { fetchImpl, lookupImpl: PUBLIC_LOOKUP });
   assert.equal(pdfRes.ok, false);
-  assert.equal(pdfRes.unsupportedContentType, "application/pdf");
+  assert.equal(pdfRes.reason, "pdf_no_extractable_text");
+
+  const binRes = await fetchPage("https://blog.example.org/logo.png", { fetchImpl, lookupImpl: PUBLIC_LOOKUP });
+  assert.equal(binRes.ok, false);
+  assert.equal(binRes.unsupportedContentType, "image/png");
 });
 
 test("resolveUrl retries 503 honoring capped Retry-After and skips retries on 404 or SSRF blocks", async () => {
@@ -386,4 +398,60 @@ test("isTransientNetworkError rejects ECONNREFUSED/TLS errors, preserves cause, 
   });
   assert.equal(capturedHeaders["User-Agent"], "CustomBot/1.0");
   assert.equal(capturedHeaders["user-agent"], undefined);
+});
+
+test("resolveProxyForUrl honors HTTP_PROXY/HTTPS_PROXY/NO_PROXY and proxiedHttpFetch forwards HTTP + handles CONNECT", async () => {
+  const env = {
+    HTTP_PROXY: "http://proxy.corp.test:8080",
+    HTTPS_PROXY: "http://secure-proxy.corp.test:8443",
+    NO_PROXY: "localhost, .internal.corp, exact.skip.test:80",
+  };
+  assert.equal(resolveProxyForUrl("http://docs.example.org/a", env)?.href, "http://proxy.corp.test:8080/");
+  assert.equal(resolveProxyForUrl("https://docs.example.org/a", env)?.href, "http://secure-proxy.corp.test:8443/");
+  assert.equal(resolveProxyForUrl("https://api.internal.corp/v1", env), null);
+  assert.equal(resolveProxyForUrl("http://exact.skip.test/x", env), null);
+  assert.equal(resolveProxyForUrl("https://exact.skip.test/x", env)?.href, "http://secure-proxy.corp.test:8443/");
+
+  let forwardedTarget = null;
+  let seenConnectAuthority = null;
+  const proxyServer = http.createServer((req, res) => {
+    forwardedTarget = req.url;
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("via-local-proxy");
+  });
+  proxyServer.on("connect", (req, clientSocket) => {
+    seenConnectAuthority = req.url;
+    clientSocket.write("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
+    clientSocket.end();
+  });
+
+  await new Promise((r) => proxyServer.listen(0, "127.0.0.1", r));
+  try {
+    const { port } = proxyServer.address();
+    const proxyUrl = `http://127.0.0.1:${port}`;
+
+    // Plain HTTP request routed through proxy via safeFetchWithRedirects while keeping SSRF checks
+    const { response } = await safeFetchWithRedirects("http://public.real-site.test/page", {
+      lookupImpl: PUBLIC_LOOKUP,
+      env: { HTTP_PROXY: proxyUrl },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "via-local-proxy");
+    assert.equal(forwardedTarget, "http://public.real-site.test/page");
+
+    // SSRF guard still blocks localhost/private targets even when proxy is set
+    await assert.rejects(
+      () => safeFetchWithRedirects("http://127.0.0.1/secret", { env: { HTTP_PROXY: proxyUrl } }),
+      /Blocked/,
+    );
+
+    // HTTPS CONNECT tunnel attempt reaches proxy and surfaces non-200 status cleanly
+    await assert.rejects(
+      () => proxiedHttpFetch(new URL("https://public.real-site.test/tls"), new URL(proxyUrl)),
+      /Proxy CONNECT.*407/,
+    );
+    assert.equal(seenConnectAuthority, "public.real-site.test:443");
+  } finally {
+    proxyServer.close();
+  }
 });

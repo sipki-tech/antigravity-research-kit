@@ -1,0 +1,28 @@
+{
+  "research-subagent-guard": {
+    "PostToolUse": [
+      {
+        "matcher": "invoke_subagent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/research-guard.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/research-guard.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

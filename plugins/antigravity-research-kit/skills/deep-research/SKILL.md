@@ -41,13 +41,14 @@ Pass the exact expanded absolute `<CLI>` path to every `research-scout` and `res
    - Run `node "<CLI>" list --json` to detect earlier research in `research_notes/` and `reports/` (defaults to `$DEEP_RESEARCH_DIR` if set, otherwise cwd; pass `--dir <path>` only if the user requested a specific folder).
    - Choose a concise, specific title in the user's language (3–6 words, `<= 50` chars, sentence case, Unicode letters allowed, no path punctuation).
    - If extending/updating an earlier topic, pick a distinct title naming what changed (never reuse or overwrite an existing folder), note the prior report & notes paths for the writer, and decompose **only the delta** for scouts.
-   - Run `node "<CLI>" init "<title>" --json` to create `research_notes/<title>/` and `reports/`.
+   - Run `node "<CLI>" init "<title>" --json` to create `research_notes/<title>/` (with shared `<cacheDir> = research_notes/<title>/_cache`) and `reports/`.
 4. **Track progress cleanly:** if `update_steps` is available, call it with 4–6 plain user-facing steps (e.g., `"Investigate key research angles"`, `"Verify citations and counter-evidence"`, `"Synthesize final report"` — avoid internal subagent jargon); skip it in non-interactive sessions.
 5. **Decompose MECE & launch parallel scouts in ONE turn:**
    - Split into mutually exclusive, collectively exhaustive angles: `1` (focused factual), `3` (standard angles), `4` (evaluation criteria), `5` (regions/entities/domains), `6+` (broad comparative matrix). Default to **3** when in doubt.
    - Call `invoke_subagent` with `TypeName: "research-scout"` for **all angles in parallel in a single turn**. Each prompt MUST include:
      - Narrow angle, objective, 2–4 concrete key questions, suggested primary sources (`github`/`arxiv`/`hn`/`npm`/`pypi`/official docs), explicit `YYYY-MM-DD` date constraints.
      - Exact CLI path: `<CLI>`
+     - Exact shared cache dir: `<cacheDir>` (`<notesDir>/_cache`, passed via `--cache-dir "<cacheDir>"` on `fetch`/`resolve`/`source`)
      - Exact output path: `<notesDir>/<angle-slug>.md`
    - *Internal knowledge bases:* only if the user explicitly asked to include internal MCP sources (Notion/Confluence/Jira/GitLab), spawn **one** built-in `self` subagent dedicated solely to that internal angle so web scouts stay isolated (`inheritMcp: false`).
    - Stop calling tools and wait reactively for all subagents to finish — never poll.
@@ -69,7 +70,7 @@ Pass the exact expanded absolute `<CLI>` path to every `research-scout` and `res
      node "<CLI>" audit "<reportPath>" --notes "<notesDir>" --check-urls --json
      ```
      *(If extending earlier research, pass `--prior "<priorReportPath>" --prior "<priorNotesDir>"` so reused citations pass cross-checking.)*
-   - If `audit` returns `ok: false` (any error: `grounding_redirect`, `url_not_in_notes`, `dead_link`, `placeholder_link`, `unresolved_marker`), message `research-writer` **once** with the exact audit error list so it fixes or drops those citations via `edit_file`, then re-run `audit` **with `--check-urls` still enabled** (never drop `--check-urls` on re-audit; `research-cli` already throttles per host, retries transient `503`/timeouts, and reports remaining transient checks separately as `url_check_transient` warnings).
+   - If `audit` returns `ok: false` (any error: `grounding_redirect`, `url_not_in_notes`, `dead_link`, `placeholder_link`, `unresolved_marker`, `zero_citations`, `unsafe_link_scheme`, `malformed_url`), message `research-writer` **once** with the exact audit error list so it fixes or drops those citations via `edit_file`, then re-run `audit` **with `--check-urls` still enabled** (never drop `--check-urls` on re-audit; `research-cli` already throttles per host, retries transient `503`/timeouts, reports `hostSummary`, and separates remaining transient checks as `url_check_transient` warnings).
 10. **Deliver:** mark all `update_steps` done, read the BLUF/conclusion of `<reportPath>`, and send the user a concise 3–5 sentence summary with a clickable link to `<reportPath>` (and key audit stats).
 
 ## Definition of Done

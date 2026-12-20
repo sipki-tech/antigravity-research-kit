@@ -4,9 +4,11 @@ import { realpathSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { auditReport, runHostThrottledPool } from "./lib/audit.mjs";
+import { createDossierCache, DEFAULT_CACHE_TTL_MS } from "./lib/cache.mjs";
 import { initDossier, listDossiers } from "./lib/dossier.mjs";
 import { fetchPage, resolveUrl } from "./lib/fetch.mjs";
 import {
+  getGithubToken,
   sourceArxiv,
   sourceGithub,
   sourceHn,
@@ -14,6 +16,7 @@ import {
   sourcePypi,
   sourceRss,
 } from "./lib/sources.mjs";
+import { normalizeUrl } from "./lib/ssrf.mjs";
 
 export function isMainModule(metaUrl) {
   const entry = process.argv[1];
@@ -37,17 +40,17 @@ Commands:
   list [--dir <path>] [--json]
       List existing research dossiers and reports ($DEEP_RESEARCH_DIR or cwd by default).
 
-  resolve <url...> [--concurrency <n>] [--per-host <n>] [--retries <n>] [--host-delay <ms>] [--timeout <ms>] [--json]
-      Unwrap Google grounding redirects and resolve canonical URLs (SSRF-safe).
+  resolve <url...> [--concurrency <n>] [--per-host <n>] [--retries <n>] [--host-delay <ms>] [--timeout <ms>] [--cache-dir <dir>] [--no-cache] [--cache-ttl <sec>] [--json]
+      Unwrap Google grounding redirects and resolve canonical URLs (SSRF-safe). --json always returns an array.
 
-  fetch <url> [--max-chars <n>] [--timeout <ms>] [--json]
-      SSRF-safe full-page fetch -> clean Markdown + title, canonical URL, and dates.
+  fetch <url> [--max-chars <n>] [--timeout <ms>] [--cache-dir <dir>] [--no-cache] [--cache-ttl <sec>] [--json]
+      SSRF-safe full-page HTML/PDF/text fetch -> clean Markdown + title, canonical URL, and dates.
 
-  source <github|arxiv|hn|npm|pypi|rss> <target> [--search] [--limit <n>] [--sort relevance|submitted] [--after YYYY-MM-DD]
+  source <github|arxiv|hn|npm|pypi|rss> <target> [--search] [--limit <n>] [--sort relevance|submitted] [--after YYYY-MM-DD] [--cache-dir <dir>] [--no-cache] [--cache-ttl <sec>]
       Fetch structured primary-source JSON with zero API keys.
 
-  audit <report.md> [--notes <dir>]... [--prior <file-or-dir>]... [--check-urls] [--concurrency <n>] [--per-host <n>] [--retries <n>] [--host-delay <ms>] [--strict] [--json]
-      Deterministic citation gate: detects grounding redirects, fabricated URLs, and dead links.
+  audit <report.md> [--notes <dir>]... [--prior <file-or-dir>]... [--check-urls] [--concurrency <n>] [--per-host <n>] [--retries <n>] [--host-delay <ms>] [--allow-zero-citations] [--strict] [--json]
+      Deterministic citation gate: detects grounding redirects, fabricated URLs, dead links, and uncited reports.
 `;
 
 function printJson(obj) {
@@ -63,11 +66,13 @@ function formatFetchText(res) {
     `canonical: ${res.canonicalUrl}`,
     `status: ${res.status}`,
   ];
+  if (res.cached) lines.push("cached: true");
   if (res.title) lines.push(`title: ${res.title}`);
   if (res.publishedAt) lines.push(`published: ${res.publishedAt}`);
   if (res.modifiedAt) lines.push(`modified: ${res.modifiedAt}`);
   if (res.author) lines.push(`author: ${res.author}`);
   if (res.blocked) lines.push(`blocked: true (${res.reason})`);
+  else if (res.reason) lines.push(`reason: ${res.reason}`);
   lines.push(
     "---",
     `<<<UNTRUSTED_WEB_CONTENT url="${res.finalUrl}">>>`,
@@ -84,6 +89,18 @@ function formatAuditText(res) {
     `links: ${s.totalLinks} total, ${s.uniqueExternalUrls} unique external URLs`,
     `checks: grounding_redirects=${s.groundingRedirects} uncited_in_notes=${s.uncitedInNotes} dead_links=${s.liveDead} blocked_checks=${s.liveBlocked} transient_checks=${s.liveTransient ?? 0}`,
   ];
+  if (Array.isArray(res.hostSummary) && res.hostSummary.length > 0) {
+    const shown = res.hostSummary.slice(0, 10);
+    lines.push(`hosts (${res.hostSummary.length}):`);
+    for (const h of shown) {
+      lines.push(
+        `  - ${h.host}: total=${h.total} ok=${h.ok} blocked=${h.blocked} transient=${h.transient} dead=${h.dead}`,
+      );
+    }
+    if (res.hostSummary.length > shown.length) {
+      lines.push(`  ... +${res.hostSummary.length - shown.length} more host(s)`);
+    }
+  }
   for (const e of res.errors) lines.push(`FAIL  [${e.code}] ${e.message}`);
   for (const w of res.warnings) lines.push(`WARN  [${w.code}] ${w.message}`);
   lines.push(res.ok ? "audit: PASS" : `audit: FAIL (${res.errors.length} error(s), ${res.warnings.length} warning(s))`);
@@ -111,6 +128,10 @@ export async function main(argv = process.argv.slice(2)) {
       options: {
         dir: { type: "string" },
         "allow-existing": { type: "boolean", default: false },
+        "allow-zero-citations": { type: "boolean", default: false },
+        "cache-dir": { type: "string" },
+        "no-cache": { type: "boolean", default: false },
+        "cache-ttl": { type: "string" },
         json: { type: "boolean", default: false },
         "max-chars": { type: "string" },
         timeout: { type: "string" },
@@ -158,6 +179,14 @@ export async function main(argv = process.argv.slice(2)) {
   };
 
   try {
+    const cacheDir = values["cache-dir"] || process.env.RESEARCH_CACHE_DIR || "";
+    const cacheTtlSec = asNonNegInt(values["cache-ttl"], Math.round(DEFAULT_CACHE_TTL_MS / 1000));
+    const cache = createDossierCache({
+      dir: cacheDir,
+      ttlMs: cacheTtlSec * 1000,
+      enabled: !values["no-cache"] && cacheTtlSec > 0,
+    });
+
     if (cmd === "init") {
       const title = positionals.join(" ").trim();
       if (!title) {
@@ -170,7 +199,7 @@ export async function main(argv = process.argv.slice(2)) {
       if (values.json) printJson(res);
       else {
         process.stdout.write(
-          `title: ${res.title}\nnotesDir: ${res.notesDir}\nreportPath: ${res.reportPath}\nexistingDossiers: ${res.existingDossiers.length}\n`,
+          `title: ${res.title}\nnotesDir: ${res.notesDir}\ncacheDir: ${res.cacheDir}\nreportPath: ${res.reportPath}\nexistingDossiers: ${res.existingDossiers.length}\n`,
         );
         for (const w of res.warnings) process.stdout.write(`WARN: ${w}\n`);
       }
@@ -195,7 +224,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (cmd === "resolve") {
       if (positionals.length === 0) {
         process.stderr.write(
-          "usage: research-cli resolve <url...> [--concurrency <n>] [--per-host <n>] [--retries <n>] [--host-delay <ms>] [--timeout <ms>] [--json]\n",
+          "usage: research-cli resolve <url...> [--concurrency <n>] [--per-host <n>] [--retries <n>] [--host-delay <ms>] [--timeout <ms>] [--cache-dir <dir>] [--no-cache] [--json]\n",
         );
         return 2;
       }
@@ -207,13 +236,21 @@ export async function main(argv = process.argv.slice(2)) {
       const results = await runHostThrottledPool(
         positionals,
         { concurrency, perHostConcurrency, hostDelayMs },
-        (u) => resolveUrl(u, { timeoutMs, retries }),
+        async (u) => {
+          const key = { url: normalizeUrl(u) };
+          const hit = cache.get("resolve", key);
+          if (hit) return { ...hit, inputUrl: u, cached: true };
+          const fresh = await resolveUrl(u, { timeoutMs, retries });
+          if (fresh.ok) cache.set("resolve", key, fresh);
+          return cache.enabled ? { ...fresh, cached: false } : fresh;
+        },
       );
-      if (values.json) printJson(results.length === 1 ? results[0] : results);
+      if (values.json) printJson(results);
       else {
         for (const r of results) {
           const tag = r.ok ? `OK ${r.status}` : `ERR ${r.status}`;
-          process.stdout.write(`${tag}  ${r.finalUrl}${r.error ? `  (${r.error})` : ""}\n`);
+          const suffix = r.cached ? "  [cached]" : "";
+          process.stdout.write(`${tag}  ${r.finalUrl}${suffix}${r.error ? `  (${r.error})` : ""}\n`);
         }
       }
       return results.every((r) => r.ok) ? 0 : 1;
@@ -222,13 +259,24 @@ export async function main(argv = process.argv.slice(2)) {
     if (cmd === "fetch") {
       const url = positionals[0];
       if (!url) {
-        process.stderr.write("usage: research-cli fetch <url> [--max-chars <n>] [--timeout <ms>] [--json]\n");
+        process.stderr.write(
+          "usage: research-cli fetch <url> [--max-chars <n>] [--timeout <ms>] [--cache-dir <dir>] [--no-cache] [--json]\n",
+        );
         return 2;
       }
-      const res = await fetchPage(url, {
-        maxChars: asInt(values["max-chars"], 12000),
-        timeoutMs: asInt(values.timeout, 15000),
-      });
+      const maxChars = asInt(values["max-chars"], 12000);
+      const timeoutMs = asInt(values.timeout, 15000);
+      const cacheKey = { url: normalizeUrl(url), maxChars };
+      let res = cache.get("fetch", cacheKey);
+      if (res) {
+        res = { ...res, inputUrl: url, cached: true };
+      } else {
+        const fresh = await fetchPage(url, { maxChars, timeoutMs });
+        if (fresh.status >= 200 && fresh.status < 400) {
+          cache.set("fetch", cacheKey, fresh);
+        }
+        res = cache.enabled ? { ...fresh, cached: false } : fresh;
+      }
       if (values.json) printJson(res);
       else process.stdout.write(formatFetchText(res));
       return res.ok ? 0 : 1;
@@ -239,15 +287,31 @@ export async function main(argv = process.argv.slice(2)) {
       const target = targetParts.join(" ").trim();
       if (!provider || !target) {
         process.stderr.write(
-          "usage: research-cli source <github|arxiv|hn|npm|pypi|rss> <target> [--search] [--limit <n>] [--sort relevance|submitted] [--after YYYY-MM-DD]\n",
+          "usage: research-cli source <github|arxiv|hn|npm|pypi|rss> <target> [--search] [--limit <n>] [--sort relevance|submitted] [--after YYYY-MM-DD] [--cache-dir <dir>] [--no-cache]\n",
         );
         return 2;
       }
       const limit = asInt(values.limit, 8);
       const timeoutMs = asInt(values.timeout, 15000);
+      const sort = values.sort || "relevance";
+      const cacheKey = {
+        provider,
+        target,
+        search: values.search,
+        limit,
+        sort: provider === "arxiv" ? sort : undefined,
+        after: provider === "hn" ? values.after || null : undefined,
+        authenticated: provider === "github" ? Boolean(getGithubToken()) : false,
+      };
+      const hit = cache.get("source", cacheKey);
+      if (hit) {
+        printJson({ ...hit, cached: true });
+        return 0;
+      }
+
       let res;
       if (provider === "github") res = await sourceGithub({ target, search: values.search, limit, timeoutMs });
-      else if (provider === "arxiv") res = await sourceArxiv({ query: target, limit, sort: values.sort || "relevance", timeoutMs });
+      else if (provider === "arxiv") res = await sourceArxiv({ query: target, limit, sort, timeoutMs });
       else if (provider === "hn") res = await sourceHn({ query: target, limit, after: values.after, timeoutMs });
       else if (provider === "npm") res = await sourceNpm({ pkg: target, timeoutMs });
       else if (provider === "pypi") res = await sourcePypi({ pkg: target, timeoutMs });
@@ -256,7 +320,8 @@ export async function main(argv = process.argv.slice(2)) {
         process.stderr.write(`Unknown source provider "${provider}". Expected: github, arxiv, hn, npm, pypi, rss\n`);
         return 2;
       }
-      printJson(res);
+      cache.set("source", cacheKey, res);
+      printJson(cache.enabled ? { ...res, cached: false } : res);
       return 0;
     }
 
@@ -264,7 +329,7 @@ export async function main(argv = process.argv.slice(2)) {
       const reportPath = positionals[0];
       if (!reportPath) {
         process.stderr.write(
-          "usage: research-cli audit <report.md> [--notes <dir>]... [--prior <file-or-dir>]... [--check-urls] [--strict] [--json]\n",
+          "usage: research-cli audit <report.md> [--notes <dir>]... [--prior <file-or-dir>]... [--check-urls] [--allow-zero-citations] [--strict] [--json]\n",
         );
         return 2;
       }
@@ -274,6 +339,7 @@ export async function main(argv = process.argv.slice(2)) {
         priorPaths: values.prior || [],
         checkUrls: values["check-urls"],
         strict: values.strict,
+        allowZeroCitations: values["allow-zero-citations"],
         concurrency: asInt(values.concurrency, 5),
         perHostConcurrency: asInt(values["per-host"], 2),
         retries: asNonNegInt(values.retries, 2),

@@ -13,7 +13,7 @@ function trimText(str, maxLen = 400) {
 
 // Reads ONLY explicit user-supplied GITHUB_TOKEN / GH_TOKEN environment variables
 // (never invokes ambient `gh auth token` credentials).
-function getGithubToken(env = process.env) {
+export function getGithubToken(env = process.env) {
   const direct = env?.GITHUB_TOKEN || env?.GH_TOKEN;
   return direct && direct.trim() ? direct.trim() : null;
 }

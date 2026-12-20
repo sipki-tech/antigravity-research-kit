@@ -1,9 +1,10 @@
-// SSRF-safe HTTP fetcher (pinned node:http/https transport), Google grounding redirect unwrapper, and page extractor.
+// SSRF-safe HTTP fetcher (pinned node:http/https + optional proxy transport), redirect unwrapper, HTML/PDF extractor.
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
 import { dirname, join } from "node:path";
+import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import {
@@ -13,6 +14,7 @@ import {
   normalizeUrl,
 } from "./ssrf.mjs";
 import { extractHtmlDocument } from "./html.mjs";
+import { extractPdfDocument } from "./pdf.mjs";
 
 function readPluginVersion() {
   try {
@@ -22,7 +24,7 @@ function readPluginVersion() {
   } catch {
     // Fall back to default version
   }
-  return "0.1.2";
+  return "0.2.0";
 }
 
 export const DEFAULT_USER_AGENT =
@@ -212,6 +214,166 @@ function buildWebHeaders(rawHeaders) {
   return headers;
 }
 
+function matchesNoProxy(parsedUrl, noProxyRaw) {
+  if (!noProxyRaw) return false;
+  const targetHost = parsedUrl.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const targetPort = parsedUrl.port || (parsedUrl.protocol === "https:" ? "443" : "80");
+
+  for (const rawRule of String(noProxyRaw).split(",")) {
+    const rule = rawRule.trim().toLowerCase();
+    if (!rule) continue;
+    if (rule === "*") return true;
+
+    let ruleHost = rule;
+    let rulePort = null;
+    if (!rule.startsWith("[")) {
+      const colonIdx = rule.lastIndexOf(":");
+      if (colonIdx !== -1 && /^\d+$/.test(rule.slice(colonIdx + 1))) {
+        ruleHost = rule.slice(0, colonIdx);
+        rulePort = rule.slice(colonIdx + 1);
+      }
+    }
+    if (rulePort && rulePort !== targetPort) continue;
+
+    const bare = ruleHost.startsWith(".") ? ruleHost.slice(1) : ruleHost;
+    if (!bare) continue;
+    if (targetHost === bare || targetHost.endsWith(`.${bare}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function resolveProxyForUrl(parsedUrl, env = process.env) {
+  if (!env || typeof env !== "object") return null;
+  const url = parsedUrl instanceof URL ? parsedUrl : new URL(String(parsedUrl));
+  const noProxy = env.NO_PROXY || env.no_proxy || "";
+  if (matchesNoProxy(url, noProxy)) return null;
+
+  const rawProxy =
+    url.protocol === "https:"
+      ? env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || ""
+      : env.HTTP_PROXY || env.http_proxy || "";
+  const trimmed = String(rawProxy).trim();
+  if (!trimmed) return null;
+
+  let proxyUrl;
+  try {
+    proxyUrl = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (proxyUrl.protocol !== "http:" && proxyUrl.protocol !== "https:") {
+    return null;
+  }
+  return proxyUrl;
+}
+
+function buildProxyAuthHeader(proxyUrl) {
+  if (!proxyUrl.username && !proxyUrl.password) return null;
+  const user = decodeURIComponent(proxyUrl.username || "");
+  const pass = decodeURIComponent(proxyUrl.password || "");
+  return `Basic ${Buffer.from(`${user}:${pass}`, "utf8").toString("base64")}`;
+}
+
+function wrapIncomingResponse(req, res, { method, signal, onBodyFail }) {
+  const status = res.statusCode ?? 0;
+  const webHeaders = buildWebHeaders(res.rawHeaders);
+  const upperMethod = String(method || "GET").toUpperCase();
+  const noBody =
+    upperMethod === "HEAD" ||
+    status === 204 ||
+    status === 304 ||
+    REDIRECT_STATUSES.has(status);
+
+  const encoding = noBody ? "" : (webHeaders.get("content-encoding") || "").split(",")[0].trim().toLowerCase();
+  let stream = res;
+  if (encoding === "gzip" || encoding === "x-gzip") {
+    stream = res.pipe(createGunzip());
+  } else if (encoding === "deflate") {
+    stream = res.pipe(createInflate());
+  } else if (encoding === "br") {
+    stream = res.pipe(createBrotliDecompress());
+  }
+
+  const destroyAll = () => {
+    if (stream !== res && !stream.destroyed) stream.destroy();
+    if (!res.destroyed) res.destroy();
+    if (!req.destroyed) req.destroy();
+  };
+
+  let rawBytes = 0;
+  const webBody = new ReadableStream({
+    start(controller) {
+      let closed = false;
+      const finish = () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          // Already closed
+        }
+      };
+      const fail = (err) => {
+        if (closed) return;
+        closed = true;
+        destroyAll();
+        try {
+          controller.error(err);
+        } catch {
+          // Already errored/closed
+        }
+      };
+      onBodyFail?.(fail);
+
+      if (signal) {
+        const onAbort = () =>
+          fail(signal.reason || Object.assign(new Error("Request aborted"), { name: "AbortError" }));
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+        stream.once("close", () => signal.removeEventListener("abort", onAbort));
+      }
+
+      if (!noBody) {
+        res.on("data", (chunk) => {
+          rawBytes += chunk.length;
+          if (rawBytes > MAX_RAW_WIRE_BYTES) {
+            fail(new Error(`Response wire size exceeded ${MAX_RAW_WIRE_BYTES} bytes`));
+          }
+        });
+      }
+      res.on("aborted", () => {
+        if (!res.complete) {
+          fail(Object.assign(new Error("Response stream aborted"), { code: "ECONNRESET" }));
+        }
+      });
+      stream.on("data", (chunk) => {
+        if (!closed) controller.enqueue(chunk);
+      });
+      stream.on("end", finish);
+      stream.on("error", fail);
+      if (stream !== res) res.on("error", fail);
+    },
+    cancel() {
+      destroyAll();
+    },
+  });
+
+  return {
+    status,
+    headers: webHeaders,
+    body: webBody,
+    async text() {
+      const { text } = await readBodyLimited({ body: webBody, headers: webHeaders }, MAX_RAW_WIRE_BYTES);
+      return text;
+    },
+  };
+}
+
 export function pinnedHttpFetch(
   parsedUrl,
   { method = "GET", headers = {}, addresses = [], signal } = {},
@@ -246,102 +408,15 @@ export function pinnedHttpFetch(
       (res) => {
         if (settled) return;
         settled = true;
-
-        const status = res.statusCode ?? 0;
-        const webHeaders = buildWebHeaders(res.rawHeaders);
-        const upperMethod = String(method || "GET").toUpperCase();
-        const noBody =
-          upperMethod === "HEAD" ||
-          status === 204 ||
-          status === 304 ||
-          REDIRECT_STATUSES.has(status);
-
-        const encoding = noBody ? "" : (webHeaders.get("content-encoding") || "").split(",")[0].trim().toLowerCase();
-        let stream = res;
-        if (encoding === "gzip" || encoding === "x-gzip") {
-          stream = res.pipe(createGunzip());
-        } else if (encoding === "deflate") {
-          stream = res.pipe(createInflate());
-        } else if (encoding === "br") {
-          stream = res.pipe(createBrotliDecompress());
-        }
-
-        const destroyAll = () => {
-          if (stream !== res && !stream.destroyed) stream.destroy();
-          if (!res.destroyed) res.destroy();
-          if (!req.destroyed) req.destroy();
-        };
-
-        let rawBytes = 0;
-        const webBody = new ReadableStream({
-          start(controller) {
-            let closed = false;
-            const finish = () => {
-              if (closed) return;
-              closed = true;
-              try {
-                controller.close();
-              } catch {
-                // Already closed
-              }
-            };
-            const fail = (err) => {
-              if (closed) return;
-              closed = true;
-              destroyAll();
-              try {
-                controller.error(err);
-              } catch {
-                // Already errored/closed
-              }
-            };
-            bodyFail = fail;
-
-            if (signal) {
-              const onAbort = () =>
-                fail(signal.reason || Object.assign(new Error("Request aborted"), { name: "AbortError" }));
-              if (signal.aborted) {
-                onAbort();
-                return;
-              }
-              signal.addEventListener("abort", onAbort, { once: true });
-              stream.once("close", () => signal.removeEventListener("abort", onAbort));
-            }
-
-            if (!noBody) {
-              res.on("data", (chunk) => {
-                rawBytes += chunk.length;
-                if (rawBytes > MAX_RAW_WIRE_BYTES) {
-                  fail(new Error(`Response wire size exceeded ${MAX_RAW_WIRE_BYTES} bytes`));
-                }
-              });
-            }
-            res.on("aborted", () => {
-              if (!res.complete) {
-                fail(Object.assign(new Error("Response stream aborted"), { code: "ECONNRESET" }));
-              }
-            });
-            stream.on("data", (chunk) => {
-              if (!closed) controller.enqueue(chunk);
-            });
-            stream.on("end", finish);
-            stream.on("error", fail);
-            if (stream !== res) res.on("error", fail);
-          },
-          cancel() {
-            destroyAll();
-          },
-        });
-
-        resolve({
-          status,
-          headers: webHeaders,
-          body: webBody,
-          async text() {
-            const { text } = await readBodyLimited({ body: webBody, headers: webHeaders }, MAX_RAW_WIRE_BYTES);
-            return text;
-          },
-        });
+        resolve(
+          wrapIncomingResponse(req, res, {
+            method,
+            signal,
+            onBodyFail: (fn) => {
+              bodyFail = fn;
+            },
+          }),
+        );
       },
     );
 
@@ -358,7 +433,158 @@ export function pinnedHttpFetch(
   });
 }
 
-// Re-validates DNS and pins the socket to the validated IP on every redirect hop.
+export function proxiedHttpFetch(
+  parsedUrl,
+  proxyUrl,
+  { method = "GET", headers = {}, signal } = {},
+) {
+  const url = parsedUrl instanceof URL ? parsedUrl : new URL(String(parsedUrl));
+  const proxy = proxyUrl instanceof URL ? proxyUrl : new URL(String(proxyUrl));
+  const proxyIsHttps = proxy.protocol === "https:";
+  const proxyTransport = proxyIsHttps ? https : http;
+  const proxyHost = proxy.hostname.replace(/^\[|\]$/g, "");
+  const proxyPort = proxy.port ? Number(proxy.port) : proxyIsHttps ? 443 : 80;
+  const proxyAuth = buildProxyAuthHeader(proxy);
+  const reqHeaders = mergeHeaders({ "accept-encoding": "gzip, deflate, br" }, headers);
+  if (!Object.keys(reqHeaders).some((k) => k.toLowerCase() === "host")) {
+    reqHeaders.host = url.host;
+  }
+
+  // Plain HTTP over HTTP(S) proxy uses absolute-form request target
+  if (url.protocol === "http:") {
+    const forwardHeaders = proxyAuth
+      ? mergeHeaders({ "proxy-authorization": proxyAuth }, reqHeaders)
+      : reqHeaders;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let bodyFail = null;
+      const req = proxyTransport.request(
+        {
+          protocol: proxy.protocol,
+          hostname: proxyHost,
+          port: proxyPort,
+          path: url.toString(),
+          method,
+          headers: forwardHeaders,
+          agent: false,
+          signal,
+          ...(proxyIsHttps && !isIP(proxyHost) ? { servername: proxyHost } : {}),
+        },
+        (res) => {
+          if (settled) return;
+          settled = true;
+          resolve(
+            wrapIncomingResponse(req, res, {
+              method,
+              signal,
+              onBodyFail: (fn) => {
+                bodyFail = fn;
+              },
+            }),
+          );
+        },
+      );
+      req.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        } else if (bodyFail) {
+          bodyFail(err);
+        }
+      });
+      req.end();
+    });
+  }
+
+  // HTTPS over HTTP(S) proxy uses CONNECT tunnel + TLS upgrade with target SNI
+  const targetHost = url.hostname.replace(/^\[|\]$/g, "");
+  const targetPort = url.port ? Number(url.port) : 443;
+  const authority = `${targetHost.includes(":") ? `[${targetHost}]` : targetHost}:${targetPort}`;
+  const connectHeaders = {
+    host: authority,
+    ...(proxyAuth ? { "proxy-authorization": proxyAuth } : {}),
+  };
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let bodyFail = null;
+
+    const connectReq = proxyTransport.request({
+      protocol: proxy.protocol,
+      hostname: proxyHost,
+      port: proxyPort,
+      method: "CONNECT",
+      path: authority,
+      headers: connectHeaders,
+      agent: false,
+      signal,
+      ...(proxyIsHttps && !isIP(proxyHost) ? { servername: proxyHost } : {}),
+    });
+
+    connectReq.on("connect", (proxyRes, socket) => {
+      if (proxyRes.statusCode !== 200) {
+        socket.destroy();
+        if (!settled) {
+          settled = true;
+          reject(new Error(`Proxy CONNECT to ${authority} failed with HTTP ${proxyRes.statusCode}`));
+        }
+        return;
+      }
+
+      const req = https.request(
+        {
+          protocol: "https:",
+          hostname: targetHost,
+          port: targetPort,
+          path: `${url.pathname}${url.search}`,
+          method,
+          headers: reqHeaders,
+          agent: false,
+          signal,
+          createConnection: () =>
+            tls.connect({
+              socket,
+              servername: isIP(targetHost) ? undefined : targetHost,
+            }),
+        },
+        (res) => {
+          if (settled) return;
+          settled = true;
+          resolve(
+            wrapIncomingResponse(req, res, {
+              method,
+              signal,
+              onBodyFail: (fn) => {
+                bodyFail = fn;
+              },
+            }),
+          );
+        },
+      );
+
+      req.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        } else if (bodyFail) {
+          bodyFail(err);
+        }
+      });
+      req.end();
+    });
+
+    connectReq.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    connectReq.end();
+  });
+}
+
+// Re-validates DNS and pins the socket to the validated IP (or tunnels via explicit proxy) on every redirect hop.
 export async function safeFetchWithRedirects(
   rawUrl,
   {
@@ -368,6 +594,7 @@ export async function safeFetchWithRedirects(
     timeoutMs = 15000,
     fetchImpl,
     lookupImpl,
+    env = process.env,
   } = {},
 ) {
   let currentUrl = String(rawUrl || "").trim();
@@ -381,11 +608,41 @@ export async function safeFetchWithRedirects(
       throw new Error(`Request timed out after ${timeoutMs}ms (at ${currentUrl})`);
     }
 
-    const { url: parsedCurrent, addresses } = await assertSafeUrl(currentUrl, { lookupImpl });
+    let parsedPre;
+    try {
+      parsedPre = new URL(currentUrl);
+    } catch {
+      throw new Error(`Invalid URL: ${currentUrl}`);
+    }
+    const proxyUrl = typeof fetchImpl === "function" ? null : resolveProxyForUrl(parsedPre, env);
+
+    let parsedCurrent;
+    let addresses = [];
+    if (proxyUrl) {
+      try {
+        const checked = await assertSafeUrl(currentUrl, { lookupImpl });
+        parsedCurrent = checked.url;
+        addresses = checked.addresses;
+      } catch (err) {
+        // Behind an air-gapped corporate proxy, local DNS may return ENOTFOUND for public hosts;
+        // still enforce all synchronous SSRF/scheme/credential/private-IP guards.
+        const code = String(err?.code || err?.cause?.code || "");
+        if ((code === "ENOTFOUND" || code === "EAI_NONAME") && isSafeCanonicalCandidate(currentUrl)) {
+          parsedCurrent = parsedPre;
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      const checked = await assertSafeUrl(currentUrl, { lookupImpl });
+      parsedCurrent = checked.url;
+      addresses = checked.addresses;
+    }
+
     const reqHeaders = mergeHeaders(
       {
         "user-agent": DEFAULT_USER_AGENT,
-        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,application/json;q=0.8,*/*;q=0.5",
+        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,application/pdf;q=0.8,text/plain;q=0.8,application/json;q=0.8,*/*;q=0.5",
       },
       currentHeaders,
     );
@@ -399,12 +656,18 @@ export async function safeFetchWithRedirects(
             redirect: "manual",
             signal,
           })
-        : await pinnedHttpFetch(parsedCurrent, {
-            method,
-            headers: reqHeaders,
-            addresses,
-            signal,
-          });
+        : proxyUrl
+          ? await proxiedHttpFetch(parsedCurrent, proxyUrl, {
+              method,
+              headers: reqHeaders,
+              signal,
+            })
+          : await pinnedHttpFetch(parsedCurrent, {
+              method,
+              headers: reqHeaders,
+              addresses,
+              signal,
+            });
 
     if (REDIRECT_STATUSES.has(res.status)) {
       const loc = res.headers?.get?.("location");
@@ -537,14 +800,21 @@ function decodeBuffer(buf, contentType) {
   }
 }
 
-export async function readBodyLimited(response, maxBytes = 2_000_000) {
-  const contentType = response.headers?.get?.("content-type") || "";
+export async function readBodyBufferLimited(response, maxBytes = 2_000_000) {
   if (!response.body || typeof response.body.getReader !== "function") {
-    const text = await response.text();
-    if (Buffer.byteLength(text, "utf8") > maxBytes) {
-      return { text: text.slice(0, maxBytes), truncatedBytes: true };
+    if (typeof response.arrayBuffer === "function") {
+      const full = Buffer.from(await response.arrayBuffer());
+      if (full.length > maxBytes) {
+        return { buffer: full.subarray(0, maxBytes), truncatedBytes: true };
+      }
+      return { buffer: full, truncatedBytes: false };
     }
-    return { text, truncatedBytes: false };
+    const text = await response.text();
+    const full = Buffer.from(text, "utf8");
+    if (full.length > maxBytes) {
+      return { buffer: full.subarray(0, maxBytes), truncatedBytes: true };
+    }
+    return { buffer: full, truncatedBytes: false };
   }
 
   const reader = response.body.getReader();
@@ -570,12 +840,19 @@ export async function readBodyLimited(response, maxBytes = 2_000_000) {
     reader.releaseLock?.();
   }
 
-  return { text: decodeBuffer(Buffer.concat(chunks), contentType), truncatedBytes };
+  return { buffer: Buffer.concat(chunks), truncatedBytes };
+}
+
+export async function readBodyLimited(response, maxBytes = 2_000_000) {
+  const contentType = response.headers?.get?.("content-type") || "";
+  const { buffer, truncatedBytes } = await readBodyBufferLimited(response, maxBytes);
+  return { text: decodeBuffer(buffer, contentType), truncatedBytes };
 }
 
 function classifyContentType(rawHeader) {
   const ct = String(rawHeader || "").split(";")[0].trim().toLowerCase();
   if (!ct || ct === "text/html" || ct === "application/xhtml+xml") return "html";
+  if (ct === "application/pdf") return "pdf";
   if (
     ct === "text/plain" ||
     ct === "text/markdown" ||
@@ -594,7 +871,7 @@ function classifyContentType(rawHeader) {
 
 export async function fetchPage(
   rawUrl,
-  { maxChars = 12000, maxBytes = 2_000_000, timeoutMs = 15000, fetchImpl, lookupImpl } = {},
+  { maxChars = 12000, maxBytes = 2_000_000, maxPdfBytes = 5_000_000, timeoutMs = 15000, fetchImpl, lookupImpl, env = process.env } = {},
 ) {
   const inputUrl = String(rawUrl || "").trim();
   try {
@@ -603,6 +880,7 @@ export async function fetchPage(
       timeoutMs,
       fetchImpl,
       lookupImpl,
+      env,
     });
 
     const contentType = response.headers?.get?.("content-type") || "text/html";
@@ -620,6 +898,37 @@ export async function fetchPage(
         contentType,
         unsupportedContentType: contentType,
         error: `Unsupported binary content-type: ${contentType}`,
+      };
+    }
+
+    if (kind === "pdf") {
+      if (response.status >= 400) {
+        await response.body?.cancel?.().catch(() => {});
+        return {
+          ok: false,
+          inputUrl,
+          finalUrl,
+          canonicalUrl: normalizeUrl(finalUrl),
+          status: response.status,
+          hops,
+          contentType,
+          blocked: response.status === 401 || response.status === 403 || response.status === 429,
+          reason: response.status === 429 ? "rate_limited" : `http_${response.status}`,
+          error: `HTTP ${response.status} fetching PDF`,
+        };
+      }
+      const { buffer } = await readBodyBufferLimited(response, maxPdfBytes);
+      const doc = extractPdfDocument(buffer, { maxChars });
+      return {
+        ...doc,
+        ok: response.status >= 200 && response.status < 300 && doc.ok,
+        inputUrl,
+        finalUrl,
+        canonicalUrl: normalizeUrl(finalUrl),
+        status: response.status,
+        hops,
+        contentType,
+        ...(doc.ok ? {} : { error: `PDF extraction failed (${doc.reason})` }),
       };
     }
 

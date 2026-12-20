@@ -4,7 +4,7 @@
 
 # Research Kit (`antigravity-research-kit`)
 
-Evidence-first local multi-agent deep research for **Google Antigravity (`agy 1.5.18+`)**. Works out of the box with **zero API keys**, **zero npm dependencies**, **zero global hooks**, and **zero always-on rules**.
+Evidence-first local multi-agent deep research for **Google Antigravity (`agy 1.5.18+`)**. Works out of the box with **zero API keys**, **zero npm dependencies**, **zero main-session intrusion** (includes a subagent-scoped `PreToolUse` security guard), and **zero always-on rules**.
 
 ## Install
 

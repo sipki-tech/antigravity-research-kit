@@ -30,7 +30,7 @@ Derive `<PLUGIN_ROOT>` as an **absolute path** from this skill's path (three lev
 3. **Initialize dossier** (`node "<CLI>" list --json` → `node "<CLI>" init "<title>" --json`; pass `--dir <path>` only if the user requested a specific directory) and publish `update_steps` when available.
 4. **Mandate hard primary metrics in MECE scout decomposition:**
    - Assign **one `research-scout` per candidate option** (for 2–4 candidates) OR split by **hard metrics + architecture + production pitfalls + benchmarks** (for 5+ candidates).
-   - Every scout prompt MUST pass `<CLI>` and instruct running exact zero-key CLI collectors where applicable:
+   - Every scout prompt MUST pass `<CLI>` and `<cacheDir>` (`--cache-dir "<cacheDir>"`) and instruct running exact zero-key CLI collectors where applicable:
      - `node "<CLI>" source github <owner/repo>` (maintenance cadence, last push, recent releases, top open issues, license, archived flag)
      - `node "<CLI>" source npm <pkg>` or `node "<CLI>" source pypi <pkg>` (latest version, deprecation, weekly downloads, dependency count)
      - Separate short Hacker News queries (Algolia treats spaces as AND — do **not** use `OR` syntax):

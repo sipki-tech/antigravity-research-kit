@@ -50,7 +50,7 @@ test("agy plugin validate --strict --json reports zero findings and exact compon
   assert.deepEqual(payload.findings, []);
   const expected = {
     agents: 3,
-    hooks: 0,
+    hooks: 1,
     mcpServers: 0,
     rules: 0,
     sidecars: 0,
@@ -64,4 +64,33 @@ test("agy plugin validate --strict --json reports zero findings and exact compon
       assert.equal(count, 0, `unexpected non-zero component "${key}": ${count}`);
     }
   }
+});
+
+test("README.md and README.ru.md stay in strict section-for-section heading and link parity", () => {
+  const en = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
+  const ru = readFileSync(join(REPO_ROOT, "README.ru.md"), "utf8");
+
+  const extractHeadingLevels = (md) => {
+    const levels = [];
+    let inFence = false;
+    for (const line of md.split("\n")) {
+      if (/^```/.test(line.trim())) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      const m = line.match(/^(#{1,6})\s+\S/);
+      if (m) levels.push(m[1].length);
+    }
+    return levels;
+  };
+
+  assert.deepEqual(
+    extractHeadingLevels(ru),
+    extractHeadingLevels(en),
+    "README.ru.md must match README.md heading hierarchy 1:1",
+  );
+  assert.ok(en.includes("README.ru.md"), "README.md must link to README.ru.md");
+  assert.ok(ru.includes("README.md"), "README.ru.md must link back to README.md");
+  assert.doesNotMatch(ru, /сабагент/i, "Use 'субагент' instead of 'сабагент' in Russian docs");
 });

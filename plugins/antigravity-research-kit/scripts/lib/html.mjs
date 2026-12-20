@@ -251,6 +251,27 @@ export function detectBlockReason(status, html, extractedText = "") {
     return "paywall_suspected";
   }
 
+  if (status >= 200 && status < 300 && extractedText.length < 200) {
+    const scriptCount = (sample.match(/<script\b/g) || []).length;
+    const spaSignals = [
+      'id="root"',
+      "id='root'",
+      'id="app"',
+      "id='app'",
+      'id="__next"',
+      "id='__next'",
+      'id="__nuxt"',
+      "id='__nuxt'",
+      "data-reactroot",
+      "you need to enable javascript",
+      "please enable javascript",
+      "javascript is required",
+    ];
+    if (scriptCount >= 2 && spaSignals.some((sig) => sample.includes(sig))) {
+      return "js_rendered_spa";
+    }
+  }
+
   return null;
 }
 

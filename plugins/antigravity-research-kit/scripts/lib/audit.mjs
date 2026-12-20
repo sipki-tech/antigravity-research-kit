@@ -415,6 +415,7 @@ export async function auditReport({
   priorReportPath = null,
   checkUrls = false,
   strict = false,
+  allowZeroCitations = false,
   concurrency = 5,
   perHostConcurrency = 2,
   hostDelayMs = 150,
@@ -477,12 +478,14 @@ export async function auditReport({
     errors.push({ code: "unresolved_marker", message: `Unresolved placeholder marker in report: ${marker}` });
   }
 
-  // Structure sanity warnings
+  // Structure sanity & citation presence
   if (!/^#\s+\S+/m.test(cleaned)) {
     warnings.push({ code: "missing_h1", message: "Report is missing a top-level '# Title' heading" });
   }
   if (uniqueExternal.size === 0 && groundingRedirects.length === 0) {
-    warnings.push({ code: "zero_citations", message: "Report contains zero external HTTP(S) citations" });
+    const zeroFinding = { code: "zero_citations", message: "Report contains zero external HTTP(S) citations" };
+    if (allowZeroCitations) warnings.push(zeroFinding);
+    else errors.push(zeroFinding);
   }
 
   // Cross-check report URLs against research notes (+ optional prior reports/dirs)
@@ -531,6 +534,7 @@ export async function auditReport({
   let liveTransient = 0;
   let liveDead = 0;
   const urlChecks = [];
+  const hostBuckets = new Map();
 
   if (checkUrls && uniqueExternal.size > 0) {
     const list = [...uniqueExternal];
@@ -541,10 +545,15 @@ export async function auditReport({
     );
     for (const r of results) {
       urlChecks.push(r);
+      const host = hostKeyOf(r.inputUrl);
+      const bucket = hostBuckets.get(host) || { host, total: 0, ok: 0, blocked: 0, transient: 0, dead: 0 };
+      bucket.total++;
       if (r.ok) {
         liveOk++;
+        bucket.ok++;
       } else if (r.status === 403 || r.status === 429 || r.status === 401) {
         liveBlocked++;
+        bucket.blocked++;
         warnings.push({
           code: "url_check_blocked",
           url: r.inputUrl,
@@ -553,6 +562,7 @@ export async function auditReport({
         });
       } else if (r.transient) {
         liveTransient++;
+        bucket.transient++;
         warnings.push({
           code: "url_check_transient",
           url: r.inputUrl,
@@ -562,6 +572,7 @@ export async function auditReport({
         });
       } else {
         liveDead++;
+        bucket.dead++;
         errors.push({
           code: "dead_link",
           url: r.inputUrl,
@@ -569,8 +580,18 @@ export async function auditReport({
           message: `Dead or unreachable citation URL (status ${r.status}${r.error ? `: ${r.error}` : ""}): ${r.inputUrl}`,
         });
       }
+      hostBuckets.set(host, bucket);
     }
   }
+
+  const hostSummary = [...hostBuckets.values()].sort(
+    (a, b) =>
+      b.dead - a.dead ||
+      b.transient - a.transient ||
+      b.blocked - a.blocked ||
+      b.total - a.total ||
+      a.host.localeCompare(b.host),
+  );
 
   const ok = errors.length === 0 && (!strict || warnings.length === 0);
   return {
@@ -589,11 +610,12 @@ export async function auditReport({
       liveBlocked,
       liveTransient,
       liveDead,
+      uniqueHosts: hostSummary.length,
       errorCount: errors.length,
       warningCount: warnings.length,
     },
     errors,
     warnings,
-    ...(checkUrls ? { urlChecks } : {}),
+    ...(checkUrls ? { hostSummary, urlChecks } : {}),
   };
 }

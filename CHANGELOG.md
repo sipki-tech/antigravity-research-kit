@@ -4,6 +4,74 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.2.0] — 2026-12-20
+
+Deterministic subagent security containment, pure-Node PDF & corporate proxy
+fetching, shared within-dossier caching, stricter citation auditing, and
+bilingual EN/RU documentation parity.
+
+### Added
+
+- **Subagent-scoped `PreToolUse` / `PostToolUse` security guard (`hooks.json`,
+  `scripts/research-guard.mjs`, `scripts/lib/guard.mjs`):**
+  - `PostToolUse(invoke_subagent)` registers each spawned `research-scout` and
+    `research-verifier` child `conversationId` and its Coordinator-assigned
+    Markdown output scope into per-session atomic state files (`0600`, 24h TTL).
+  - `PreToolUse` returns `{}` immediately (`< 1 ms`, zero file I/O) on main
+    sessions (`conversationId === rootConversationId`) and non-research
+    subagents, while deterministically restricting guarded scouts/verifiers to:
+    `run_command` strictly invoking `node "<PLUGIN_ROOT>/scripts/research-cli.mjs"
+    <fetch|resolve|source|audit|list>` (blocking shell chaining, redirection,
+    and arbitrary commands), `write_file`/`edit_file` strictly within assigned
+    Markdown note paths, and `read_file` blocked on local secret/credential
+    paths (`~/.ssh`, `~/.aws`, `.env*`, `~/.gemini/antigravity-cli`, etc.).
+- **Zero-dependency PDF text extraction (`scripts/lib/pdf.mjs`, `fetch.mjs`):**
+  pure Node.js (`node:zlib`) parser supporting uncompressed and `/FlateDecode`
+  streams (with `10 MB` decompression cap), `/ToUnicode` CMaps, `BT..ET`
+  (`Tj`/`TJ`/`'`/`"`) operators, WinAnsi/UTF-16BE decoding, and PDF metadata
+  (`/Title`, `/Author`, `/CreationDate`); returns honest `pdf_encrypted` /
+  `pdf_no_extractable_text` diagnostics for encrypted or scanned PDFs.
+- **Corporate HTTP/HTTPS proxy support (`scripts/lib/fetch.mjs`):** honors
+  `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` (`CONNECT` TLS tunnel with SNI
+  for `https:`, absolute-URI forwarding for `http:`, optional `Proxy-Authorization`)
+  while preserving synchronous SSRF checks and wire/decompression caps.
+- **JS-rendered SPA detection (`scripts/lib/html.mjs`):** flags empty HTTP 200
+  client-side SPA shells (`id="root"`, `__next`, `__nuxt`, `<noscript>`) as
+  `reason: "js_rendered_spa"` so scouts pivot immediately to `search_web` or
+  primary APIs.
+- **Concurrency-safe within-dossier cache (`scripts/lib/cache.mjs`,
+  `dossier.mjs`, `research-cli.mjs`):** `init` returns `cacheDir`
+  (`<notesDir>/_cache`), shared across parallel `research-scout` runs via
+  `--cache-dir` / `RESEARCH_CACHE_DIR` / `--no-cache` / `--cache-ttl` (atomic
+  `tmp` + `renameSync` writes, 6h default TTL, zero credentials cached;
+  bypassed by `audit --check-urls`).
+- **Per-host liveness breakdown (`scripts/lib/audit.mjs`, `research-cli.mjs`):**
+  `audit --check-urls` emits sorted `hostSummary` (`host`, `total`, `ok`,
+  `blocked`, `transient`, `dead`) and `stats.uniqueHosts`.
+- **Russian documentation mirror (`README.ru.md`)** in strict section-for-section
+  lockstep with `README.md`, enforced by automated heading/link parity checks in
+  `test/manifest.test.mjs`.
+
+### Changed
+
+- **`audit` `zero_citations` strictness (`scripts/lib/audit.mjs`, `research-cli.mjs`):**
+  reports with zero external HTTP(S) citations now fail `audit` (`ok: false`,
+  error code `zero_citations`) by default; pass `--allow-zero-citations` to
+  downgrade to a warning.
+- **`resolve --json` output consistency (`scripts/research-cli.mjs`):** now
+  always returns a JSON array `[{...}]` (even for a single URL), removing the
+  polymorphic object-vs-array output quirk from `v0.1.x`.
+- **Skills, subagents, & docs:** updated `deep-research`, `research-compare`,
+  `research-verify`, `research-scout`, `research-verifier`, `README.md`,
+  `plugins/antigravity-research-kit/README.md`, and `SECURITY.md` for `v0.2.0`.
+
+### Backlog
+
+- Bump `.github/workflows/ci.yml` `antigravity-meta-plugin-kit` checkout pin
+  from `v0.7.1` to `v0.8.0` once `meta-plugin-kit v0.8.0` is tagged.
+- Optional headless browser fallback integration for `js_rendered_spa` pages
+  when `chrome-devtools` MCP is explicitly enabled by the user.
+
 ## [0.1.2] — 2026-12-19
 
 Urgent reliability, security, and parser hotfix for `v0.1.1` across SSRF

@@ -33,7 +33,7 @@ Derive `<PLUGIN_ROOT>` as an **absolute path** from this skill's path (three lev
    - Pass `<CLI>`, `<reportPath>`, the **complete mechanical audit JSON** from step 2 (instructing the verifier to reuse it directly rather than re-running `audit --check-urls`), and instructions to stress-test the 5–8 highest-stakes quantitative/factual claims for counter-evidence, deprecations, and stale dates (budget 6–10 tool calls).
    - Explicitly instruct **not** to edit `<reportPath>`.
 4. **Deliver the Trust & Citation Scorecard:**
-   - Present the mechanical stats (live OK / blocked 401-403-429 / transient 502-503-504-timeout / dead 404-TLS-DNS / grounding redirects / uncited in notes), the tagged claim audit (`[VERIFIED]` / `[DISPUTED]` / `[STALE]` / `[UNVERIFIED]` / `[DEAD_LINK]`), and prioritized concrete fixes.
+   - Present the mechanical stats (live OK / blocked 401-403-429 / transient 502-503-504-timeout / dead 404-TLS-DNS / grounding redirects / uncited in notes / per-host `hostSummary`), the tagged claim audit (`[VERIFIED]` / `[DISPUTED]` / `[STALE]` / `[UNVERIFIED]` / `[DEAD_LINK]`), and prioritized concrete fixes.
    - Offer to apply verified fixes to the report only if the user confirms.
 
 ## Definition of Done

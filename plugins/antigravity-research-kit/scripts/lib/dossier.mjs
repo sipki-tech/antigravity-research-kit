@@ -108,6 +108,7 @@ export function initDossier(baseDir, rawTitle, { allowExisting = false, env = pr
   const existing = listDossiers(root, { env });
 
   const notesDir = join(root, "research_notes", title);
+  const cacheDir = join(notesDir, "_cache");
   const reportsDir = join(root, "reports");
   const reportPath = join(reportsDir, `${title}.md`);
 
@@ -124,6 +125,7 @@ export function initDossier(baseDir, rawTitle, { allowExisting = false, env = pr
     baseDir: root,
     title,
     notesDir,
+    cacheDir,
     reportsDir,
     reportPath,
     warnings,
