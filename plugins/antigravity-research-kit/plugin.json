@@ -1,8 +1,8 @@
 {
   "name": "antigravity-research-kit",
   "displayName": "Research Kit",
-  "version": "0.2.0",
-  "description": "Local multi-agent deep research for Antigravity with parallel scouts, Red-Team verifier, editorial writer, and zero-dep citation CLI.",
+  "version": "0.3.0",
+  "description": "Local multi-agent deep research for Antigravity with parallel scouts, Red-Team verifier, editorial writer, subtractive HTML/SVG + Nano Banana 3 visuals, and zero-dep citation CLI.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "sipki-tech",
@@ -19,12 +19,15 @@
     "citations",
     "due-diligence",
     "subagents",
-    "adr"
+    "adr",
+    "visuals",
+    "charts",
+    "nano-banana"
   ],
   "category": "Productivity",
   "suggestedPrompts": [
-    "/deep-research Analyze the current state of WebAssembly component-model adoption in production (standard depth)",
+    "/deep-research Analyze the current state of WebAssembly component-model adoption in production with charts and HTML report",
     "/research-compare Compare Valkey, Redis, and Dragonfly for a high-throughput caching tier and write an ADR",
-    "/research-verify Audit reports/my-report.md for dead links, grounding redirects, and counter-evidence"
+    "/research-visuals Turn reports/my-report.md into a visual report with HTML/SVG charts, Nano Banana 3 diagrams, and self-contained HTML"
   ]
 }

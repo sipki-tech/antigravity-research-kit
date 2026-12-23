@@ -16,15 +16,17 @@ agy plugin install https://github.com/sipki-tech/antigravity-research-kit
 
 | Command / Skill | Trigger | What it does |
 |---|---|---|
-| `/deep-research` | Automatic + slash | Coordinates MECE parallel `research-scout` workers, optional Red-Team verification, editorial synthesis (`research-writer`), and deterministic URL/citation auditing |
-| `/research-compare` | Automatic + slash | Technical due diligence & architecture comparison: pulls GitHub/npm/PyPI/HN metrics, researches production pitfalls, and outputs a Decision Matrix + ADR |
+| `/deep-research` | Automatic + slash | Coordinates MECE parallel `research-scout` workers, optional Red-Team verification, editorial synthesis (`research-writer`), optional subtractive visuals (`research-visualizer`), and deterministic URL/visual auditing |
+| `/research-compare` | Automatic + slash | Technical due diligence & architecture comparison: pulls GitHub/npm/PyPI/HN metrics, researches production pitfalls, and outputs a Decision Matrix + ADR (+ optional benchmark/architecture visuals) |
 | `/research-verify <path>` | Automatic + slash | Audits any existing report (yours, Gemini Deep Research, ChatGPT, RFC) for grounding redirects, dead links, fabricated URLs, stale dates, and counter-evidence |
+| `/research-visuals <path>` | Automatic + slash | Turns a verified report into subtractive HTML/SVG 2x charts and Nano Banana 3 diagrams, cutaways, or maps, embeds audited figures, and exports a self-contained base64 `report.html` |
 
 ## Subagents
 
 - **`research-scout`** (`model: inherit`, `inheritMcp: false`): parallel worker (10–15 call budget) using `search_web` + `research-cli fetch/source`, writing strict `Takeaway / Cited Findings / Inferences / Gaps` notes.
 - **`research-verifier`** (`model: inherit`, `inheritMcp: false`): adversarial Red-Team fact-checker hunting counter-evidence, deprecations, and dead links (`_verification.md`).
 - **`research-writer`** (`model: inherit`, `inheritMcp: false`, `commandExecutionPolicy: off`): pure offline editor synthesizing notes into publication-grade narrative prose (BLUF, numeric signpost headers, hard drop-rule for uncited major claims).
+- **`research-visualizer`** (`model: inherit`, `inheritMcp: false`, guarded by `PreToolUse`): subtractive visual designer turning verified reports/notes into HTML/SVG 2x PNGs and Nano Banana 3 visuals, inspecting every PNG via `read_file`, embedding verified figures, and exporting base64-inlined `reports/<title>.html`.
 
 ## Bundled CLI (optional shell alias)
 
@@ -38,5 +40,8 @@ research-cli resolve "https://vertexaisearch.cloud.google.com/grounding-api-redi
 research-cli fetch https://example.org
 research-cli source github owner/repo
 research-cli source arxiv "speculative decoding"
+research-cli render-html reports/visuals/my-report/01_chart.html --out reports/visuals/my-report/01_chart.png
+research-cli nb3 generate --prompt "Subtractive 3:2 editorial diagram on #FFFFFF" --out reports/visuals/my-report/02_diagram.png
+research-cli export-html reports/my-report.md
 research-cli audit reports/my-report.md --notes "research_notes/my-report" --check-urls
 ```

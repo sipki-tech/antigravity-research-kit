@@ -17,6 +17,12 @@ import {
   sourceRss,
 } from "./lib/sources.mjs";
 import { normalizeUrl } from "./lib/ssrf.mjs";
+import {
+  callNanoBanana3,
+  copyVisualAsset,
+  exportReportHtml,
+  renderVisualHtml,
+} from "./lib/visuals.mjs";
 
 export function isMainModule(metaUrl) {
   const entry = process.argv[1];
@@ -50,7 +56,19 @@ Commands:
       Fetch structured primary-source JSON with zero API keys.
 
   audit <report.md> [--notes <dir>]... [--prior <file-or-dir>]... [--check-urls] [--concurrency <n>] [--per-host <n>] [--retries <n>] [--host-delay <ms>] [--allow-zero-citations] [--strict] [--json]
-      Deterministic citation gate: detects grounding redirects, fabricated URLs, dead links, and uncited reports.
+      Deterministic citation & visual asset gate: detects grounding redirects, fabricated URLs, missing local visuals, dead links, and uncited reports.
+
+  render-html <input.html> --out <output.png> [--width 960] [--height 640] [--scale 2] [--chrome <path>] [--timeout <ms>] [--json]
+      Validate offline standalone HTML/CSS/SVG and render a 2x Retina PNG via auto-discovered headless Chrome/Chromium/Edge/Brave.
+
+  nb3 <generate|transparent|svg|restyle|upscale> --out <path> [--prompt <text>] [--input <imgPath>] [--mask <maskPng>] [--ratio 3:2] [--size 1K|2K|4K|8K] [--thinking minimal|medium|high] [--previous-interaction-id <id>] [--timeout <ms>] [--json]
+      Call Gemini Nano Banana 3 via the Interactions API (GEMINI_API_KEY) or authenticated gemini-api CLI fallback.
+
+  copy-visual <srcImg> --out <destImg> [--json]
+      Validate binary raster headers (PNG/JPEG/WEBP/GIF) and atomically copy a generated visual into the report visuals directory.
+
+  export-html <report.md> [--out <report.html>] [--json]
+      Convert a Markdown research report into a self-contained, base64-inlined editorial HTML document.
 `;
 
 function printJson(obj) {
@@ -147,6 +165,18 @@ export async function main(argv = process.argv.slice(2)) {
         retries: { type: "string" },
         "host-delay": { type: "string" },
         strict: { type: "boolean", default: false },
+        out: { type: "string" },
+        width: { type: "string" },
+        height: { type: "string" },
+        scale: { type: "string" },
+        chrome: { type: "string" },
+        prompt: { type: "string" },
+        input: { type: "string" },
+        mask: { type: "string" },
+        ratio: { type: "string" },
+        size: { type: "string" },
+        thinking: { type: "string" },
+        "previous-interaction-id": { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -199,7 +229,7 @@ export async function main(argv = process.argv.slice(2)) {
       if (values.json) printJson(res);
       else {
         process.stdout.write(
-          `title: ${res.title}\nnotesDir: ${res.notesDir}\ncacheDir: ${res.cacheDir}\nreportPath: ${res.reportPath}\nexistingDossiers: ${res.existingDossiers.length}\n`,
+          `title: ${res.title}\nnotesDir: ${res.notesDir}\ncacheDir: ${res.cacheDir}\nreportPath: ${res.reportPath}\nhtmlReportPath: ${res.htmlReportPath}\nvisualsDir: ${res.visualsDir}\nvisualsRelDir: ${res.visualsRelDir}\nexistingDossiers: ${res.existingDossiers.length}\n`,
         );
         for (const w of res.warnings) process.stdout.write(`WARN: ${w}\n`);
       }
@@ -349,6 +379,89 @@ export async function main(argv = process.argv.slice(2)) {
       if (values.json) printJson(res);
       else process.stdout.write(formatAuditText(res));
       return res.ok ? 0 : 1;
+    }
+
+    if (cmd === "render-html") {
+      const htmlPath = positionals[0];
+      if (!htmlPath || !values.out) {
+        process.stderr.write(
+          "usage: research-cli render-html <input.html> --out <output.png> [--width 960] [--height 640] [--scale 2] [--chrome <path>] [--timeout <ms>] [--json]\n",
+        );
+        return 2;
+      }
+      const res = renderVisualHtml({
+        htmlPath,
+        outPath: values.out,
+        width: asInt(values.width, 960),
+        height: asInt(values.height, 640),
+        scale: asInt(values.scale, 2),
+        browserPath: values.chrome || "",
+        timeoutMs: asInt(values.timeout, 30000),
+      });
+      if (values.json) printJson(res);
+      else if (res.ok) {
+        process.stdout.write(`${res.outPath} (${res.pixelWidth}x${res.pixelHeight}, ${res.bytes} bytes)\n`);
+      } else {
+        process.stderr.write(`error: ${res.error}\n`);
+      }
+      return res.ok ? 0 : (res.exitCode ?? 1);
+    }
+
+    if (cmd === "nb3") {
+      const mode = positionals[0];
+      if (!mode || !values.out) {
+        process.stderr.write(
+          "usage: research-cli nb3 <generate|transparent|svg|restyle|upscale> --out <path> [--prompt <text>] [--input <imgPath>] [--mask <maskPng>] [--ratio 3:2] [--size 1K|2K|4K|8K] [--thinking minimal|medium|high] [--previous-interaction-id <id>] [--timeout <ms>] [--json]\n",
+        );
+        return 2;
+      }
+      const res = await callNanoBanana3({
+        mode,
+        prompt: values.prompt || "",
+        inputPath: values.input || "",
+        maskPath: values.mask || "",
+        outPath: values.out,
+        ratio: values.ratio || "3:2",
+        size: values.size || "2K",
+        thinking: values.thinking || "",
+        previousInteractionId: values["previous-interaction-id"] || "",
+        timeoutMs: asInt(values.timeout, 300000),
+      });
+      if (values.json) printJson(res);
+      else if (res.ok) {
+        process.stdout.write(`${res.files.join("\n")}\n`);
+      } else {
+        process.stderr.write(`error: ${res.error}\n`);
+      }
+      return res.ok ? 0 : (res.exitCode ?? 1);
+    }
+
+    if (cmd === "copy-visual") {
+      const srcPath = positionals[0];
+      if (!srcPath || !values.out) {
+        process.stderr.write("usage: research-cli copy-visual <srcImg> --out <destImg> [--json]\n");
+        return 2;
+      }
+      const res = copyVisualAsset({ srcPath, outPath: values.out });
+      if (values.json) printJson(res);
+      else process.stdout.write(`${res.outPath} (${res.width}x${res.height} ${res.format}, ${res.bytes} bytes)\n`);
+      return 0;
+    }
+
+    if (cmd === "export-html") {
+      const reportPath = positionals[0];
+      if (!reportPath) {
+        process.stderr.write("usage: research-cli export-html <report.md> [--out <report.html>] [--json]\n");
+        return 2;
+      }
+      const res = exportReportHtml({ reportPath, outPath: values.out || "" });
+      if (values.json) printJson(res);
+      else {
+        process.stdout.write(
+          `${res.htmlPath} (inlinedImages=${res.inlinedImages}, ${res.bytes} bytes)\n`,
+        );
+      }
+      return 0;
     }
 
     process.stderr.write(`Unknown command "${cmd}". Run with --help.\n`);

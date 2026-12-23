@@ -38,7 +38,8 @@ Derive `<PLUGIN_ROOT>` as an **absolute path** from this skill's path (three lev
    - Instruct scouts to verify vendor benchmarks against independent critiques and log missing benchmarks under `### Gaps`.
 5. **Recommend `deep` verification for architecture bets:** invoke `research-verifier` to Red-Team the winning candidate (checking breaking changes, license shifts, abandoned maintainers, and benchmark caveats) unless the user asked for `quick`.
 6. **Synthesize with `research-writer`** using `profile = comparison-adr` (hard metrics table + architectural prose + Decision Matrix + copy-ready ADR block).
-7. **Run mandatory citation gate:** `node "<CLI>" audit "<reportPath>" --notes "<notesDir>" --check-urls --json` (fixing once via `research-writer` if `ok: false`) and deliver the report link + crisp recommendation summary.
+7. **Optional subtractive visuals (`research-visualizer`):** unless the user requested text-only or `quick` mode without visuals, invoke `research-visualizer` when verified benchmark series or system architecture/data-flow diagrams clarify the trade-off beyond native Markdown tables. Keep the ecosystem metrics table and Decision Matrix as native Markdown tables (never PNG) and export `reports/<title>.html`.
+8. **Run mandatory citation & visual-asset gate:** `node "<CLI>" audit "<reportPath>" --notes "<notesDir>" --check-urls --json` (fixing once via `research-writer` or `research-visualizer` and re-running `export-html` if `<reportPath>` changed) and deliver clickable links to `<reportPath>` (plus `<htmlReportPath>` if exported) and a crisp recommendation summary.
 
 ## Definition of Done
 

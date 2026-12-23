@@ -1,8 +1,30 @@
 // Non-destructive Unicode research dossier manager (research_notes/<title>/ + reports/<title>.md).
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const FORBIDDEN_CHARS_RE = /[<>:"/\\|?*\x00-\x1f]/;
+
+export function slugifyVisualDir(rawTitle) {
+  const source = String(rawTitle || "").normalize("NFC");
+  const base = source
+    .toLowerCase()
+    .trim()
+    .replace(/[^\p{L}\p{N}.-]+/gu, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "");
+  if (!base) {
+    const hash = createHash("sha256").update(source).digest("hex").slice(0, 8);
+    return `visuals-${hash}`;
+  }
+  const chars = [...base];
+  if (chars.length > 48) {
+    const head = chars.slice(0, 40).join("").replace(/[-.]+$/, "");
+    const hash = createHash("sha256").update(source).digest("hex").slice(0, 6);
+    return `${head || "visuals"}-${hash}`;
+  }
+  return base;
+}
 
 export function sanitizeTitle(raw) {
   const trimmed = String(raw || "").replace(/\s+/g, " ").trim();
@@ -70,6 +92,8 @@ export function listDossiers(baseDir, { env = process.env } = {}) {
         notes,
         reportPath: null,
         hasReport: false,
+        htmlReportPath: null,
+        hasHtmlReport: false,
       });
     }
   }
@@ -87,10 +111,19 @@ export function listDossiers(baseDir, { env = process.env } = {}) {
         notes: [],
         reportPath: null,
         hasReport: false,
+        htmlReportPath: null,
+        hasHtmlReport: false,
       };
       entry.reportPath = full;
       entry.hasReport = true;
       byTitle.set(title, entry);
+    }
+    for (const entry of byTitle.values()) {
+      const candidateHtml = join(reportsRoot, `${entry.title}.html`);
+      if (isFile(candidateHtml)) {
+        entry.htmlReportPath = candidateHtml;
+        entry.hasHtmlReport = true;
+      }
     }
   }
 
@@ -111,6 +144,10 @@ export function initDossier(baseDir, rawTitle, { allowExisting = false, env = pr
   const cacheDir = join(notesDir, "_cache");
   const reportsDir = join(root, "reports");
   const reportPath = join(reportsDir, `${title}.md`);
+  const htmlReportPath = join(reportsDir, `${title}.html`);
+  const visualSlug = slugifyVisualDir(title);
+  const visualsDir = join(reportsDir, "visuals", visualSlug);
+  const visualsRelDir = `visuals/${visualSlug}`;
 
   if (!allowExisting && (existsSync(notesDir) || existsSync(reportPath))) {
     throw new Error(
@@ -128,6 +165,10 @@ export function initDossier(baseDir, rawTitle, { allowExisting = false, env = pr
     cacheDir,
     reportsDir,
     reportPath,
+    htmlReportPath,
+    visualSlug,
+    visualsDir,
+    visualsRelDir,
     warnings,
     existingDossiers: existing.dossiers,
   };

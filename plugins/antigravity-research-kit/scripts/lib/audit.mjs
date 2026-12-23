@@ -1,7 +1,8 @@
 // Deterministic citation, redirect, hallucinated-URL, and link-liveness auditor for research reports.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { resolveUrl } from "./fetch.mjs";
+import { isPathInside } from "./guard.mjs";
 import { isGroundingRedirect, normalizeUrl } from "./ssrf.mjs";
 
 const PLACEHOLDER_URL_RE =
@@ -94,6 +95,7 @@ function maskRanges(text, spans) {
 // images ![alt](src)) so bare-URL scanning never re-captures wrapped inline destinations.
 function extractInlineLinksWithSpans(cleaned) {
   const links = [];
+  const images = [];
   const spans = [];
   let i = 0;
 
@@ -155,13 +157,15 @@ function extractInlineLinksWithSpans(cleaned) {
     }
 
     spans.push([isImage ? openBracket - 1 : openBracket, urlPos + 1]);
-    if (!isImage) {
+    if (isImage) {
+      images.push({ alt: label.trim(), url: rawDest });
+    } else {
       links.push({ label: label.trim(), url: rawDest, kind: "inline" });
     }
     i = urlPos + 1;
   }
 
-  return { links, spans };
+  return { links, images, spans };
 }
 
 export function extractMarkdownLinks(markdown) {
@@ -433,6 +437,7 @@ export async function auditReport({
   }
   const raw = readFileSync(absReport, "utf8");
   const cleaned = stripCodeBlocksAndInlineCode(raw);
+  const { images } = extractInlineLinksWithSpans(cleaned);
   const links = extractAllLinkEntries(raw);
 
   const errors = [];
@@ -440,6 +445,65 @@ export async function auditReport({
   const uniqueExternal = new Set();
   const groundingRedirects = [];
   const malformedLinks = [];
+  let missingVisualAssets = 0;
+
+  const reportDir = dirname(absReport);
+  for (const img of images) {
+    const u = img.url;
+    if (!u || PLACEHOLDER_URL_RE.test(u)) {
+      malformedLinks.push({ label: img.alt, url: u, kind: "image" });
+      errors.push({ code: "placeholder_link", message: `Malformed/placeholder image ![${img.alt}](${u})` });
+      continue;
+    }
+    if (UNSAFE_SCHEME_RE.test(u) && !/^data:image\//i.test(u)) {
+      malformedLinks.push({ label: img.alt, url: u, kind: "image" });
+      errors.push({ code: "unsafe_link_scheme", url: u, message: `Unsafe image scheme ![${img.alt}](${u})` });
+      continue;
+    }
+    if (/^data:image\//i.test(u) || u.startsWith("#") || /^mailto:/i.test(u)) {
+      continue;
+    }
+    if (/^https?:\/\//i.test(u)) {
+      if (isGroundingRedirect(u)) {
+        groundingRedirects.push(u);
+        errors.push({ code: "grounding_redirect", url: u, message: `Unresolved Google grounding redirect in image: ${u}` });
+        continue;
+      }
+      if (/^http:\/\//i.test(u)) {
+        warnings.push({ code: "insecure_http", url: u, message: `Non-HTTPS image URL: ${u}` });
+      }
+      uniqueExternal.add(normalizeUrl(u));
+      continue;
+    }
+    if (/^file:\/\//i.test(u)) {
+      missingVisualAssets++;
+      errors.push({ code: "missing_visual_asset", url: u, message: `Non-portable file:// image path ![${img.alt}](${u})` });
+      continue;
+    }
+    let decodedRel = u.split(/[?#]/)[0];
+    try {
+      decodedRel = decodeURIComponent(decodedRel);
+    } catch {
+    }
+    const resolvedAsset = resolve(reportDir, decodedRel);
+    let assetValid = false;
+    if (isPathInside(resolvedAsset, reportDir) && existsSync(resolvedAsset)) {
+      try {
+        const st = statSync(resolvedAsset);
+        assetValid = st.isFile() && st.size > 0;
+      } catch {
+        assetValid = false;
+      }
+    }
+    if (!assetValid) {
+      missingVisualAssets++;
+      errors.push({
+        code: "missing_visual_asset",
+        url: u,
+        message: `Missing, empty, or out-of-scope visual asset ![${img.alt}](${u})`,
+      });
+    }
+  }
 
   for (const link of links) {
     const u = link.url;
@@ -603,6 +667,8 @@ export async function auditReport({
       groundingRedirects: groundingRedirects.length,
       malformedLinks: malformedLinks.length,
       unresolvedMarkers: markerMatches.length,
+      visualAssets: images.length,
+      missingVisualAssets,
       noteFilesChecked,
       uncitedInNotes,
       liveChecked: checkUrls ? uniqueExternal.size : 0,

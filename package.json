@@ -1,7 +1,7 @@
 {
   "name": "@sipki-tech/antigravity-research-kit",
-  "version": "0.2.0",
-  "description": "Evidence-first multi-agent deep research plugin for Google Antigravity (agy 1.5.18+) with parallel scouts, Red-Team verifier, editorial writer, and zero-dependency citation CLI.",
+  "version": "0.3.0",
+  "description": "Evidence-first multi-agent deep research plugin for Google Antigravity (agy 1.5.18+) with parallel scouts, Red-Team verifier, editorial writer, subtractive HTML/SVG + Nano Banana 3 visualizer, and zero-dependency citation CLI.",
   "private": true,
   "type": "module",
   "bin": {
@@ -21,7 +21,10 @@
     "fact-checking",
     "citations",
     "subagents",
-    "adr"
+    "adr",
+    "visuals",
+    "charts",
+    "nano-banana"
   ],
   "author": "sipki-tech",
   "license": "MIT"

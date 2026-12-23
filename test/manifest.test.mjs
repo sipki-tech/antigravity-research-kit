@@ -49,12 +49,12 @@ test("agy plugin validate --strict --json reports zero findings and exact compon
   const payload = JSON.parse(res.stdout);
   assert.deepEqual(payload.findings, []);
   const expected = {
-    agents: 3,
+    agents: 4,
     hooks: 1,
     mcpServers: 0,
     rules: 0,
     sidecars: 0,
-    skills: 3,
+    skills: 4,
   };
   for (const [key, count] of Object.entries(expected)) {
     assert.equal(payload.components[key], count, `component "${key}" count mismatch`);

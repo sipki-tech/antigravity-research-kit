@@ -376,16 +376,25 @@ function wrapIncomingResponse(req, res, { method, signal, onBodyFail }) {
 
 export function pinnedHttpFetch(
   parsedUrl,
-  { method = "GET", headers = {}, addresses = [], signal } = {},
+  { method = "GET", headers = {}, body = null, addresses = [], signal } = {},
 ) {
   const url = parsedUrl instanceof URL ? parsedUrl : new URL(String(parsedUrl));
   const isHttps = url.protocol === "https:";
   const transport = isHttps ? https : http;
   const cleanHost = url.hostname.replace(/^\[|\]$/g, "");
   const port = url.port ? Number(url.port) : undefined;
+  const bodyBuf =
+    body === null || body === undefined
+      ? null
+      : Buffer.isBuffer(body)
+        ? body
+        : Buffer.from(body);
   const reqHeaders = mergeHeaders({ "accept-encoding": "gzip, deflate, br" }, headers);
   if (!Object.keys(reqHeaders).some((k) => k.toLowerCase() === "host")) {
     reqHeaders.host = url.host;
+  }
+  if (bodyBuf && !Object.keys(reqHeaders).some((k) => k.toLowerCase() === "content-length")) {
+    reqHeaders["content-length"] = String(bodyBuf.length);
   }
 
   return new Promise((resolve, reject) => {
@@ -429,6 +438,9 @@ export function pinnedHttpFetch(
       }
     });
 
+    if (bodyBuf && bodyBuf.length > 0) {
+      req.write(bodyBuf);
+    }
     req.end();
   });
 }
@@ -436,7 +448,7 @@ export function pinnedHttpFetch(
 export function proxiedHttpFetch(
   parsedUrl,
   proxyUrl,
-  { method = "GET", headers = {}, signal } = {},
+  { method = "GET", headers = {}, body = null, signal } = {},
 ) {
   const url = parsedUrl instanceof URL ? parsedUrl : new URL(String(parsedUrl));
   const proxy = proxyUrl instanceof URL ? proxyUrl : new URL(String(proxyUrl));
@@ -445,9 +457,18 @@ export function proxiedHttpFetch(
   const proxyHost = proxy.hostname.replace(/^\[|\]$/g, "");
   const proxyPort = proxy.port ? Number(proxy.port) : proxyIsHttps ? 443 : 80;
   const proxyAuth = buildProxyAuthHeader(proxy);
+  const bodyBuf =
+    body === null || body === undefined
+      ? null
+      : Buffer.isBuffer(body)
+        ? body
+        : Buffer.from(body);
   const reqHeaders = mergeHeaders({ "accept-encoding": "gzip, deflate, br" }, headers);
   if (!Object.keys(reqHeaders).some((k) => k.toLowerCase() === "host")) {
     reqHeaders.host = url.host;
+  }
+  if (bodyBuf && !Object.keys(reqHeaders).some((k) => k.toLowerCase() === "content-length")) {
+    reqHeaders["content-length"] = String(bodyBuf.length);
   }
 
   // Plain HTTP over HTTP(S) proxy uses absolute-form request target
@@ -492,6 +513,9 @@ export function proxiedHttpFetch(
           bodyFail(err);
         }
       });
+      if (bodyBuf && bodyBuf.length > 0) {
+        req.write(bodyBuf);
+      }
       req.end();
     });
   }
@@ -570,6 +594,9 @@ export function proxiedHttpFetch(
           bodyFail(err);
         }
       });
+      if (bodyBuf && bodyBuf.length > 0) {
+        req.write(bodyBuf);
+      }
       req.end();
     });
 

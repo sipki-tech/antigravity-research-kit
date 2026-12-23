@@ -4,6 +4,82 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.3.0] — 2026-12-24
+
+Integrated Google `research-visuals` subtractive visualization pipeline —
+HTML/SVG 2x Retina charts and diagrams, Gemini Nano Banana 3 illustrations,
+transparent RGBA cutaways, and maps, vision-audited figure embedding,
+self-contained base64 HTML report export, and visual-asset citation auditing.
+
+### Added
+
+- **New skill `research-visuals` (`skills/research-visuals/SKILL.md`,
+  `references/visual-craft.md`, `references/nano-banana-3.md`):**
+  standalone `/research-visuals` Coordinator skill and complete subtractive
+  craft + Nano Banana 3 routing references (native Markdown tables, 6 modality
+  routes, flat `#FFFFFF` ground, `#111111`/`#575B5F`/`#D8DCE0` tokens, single
+  focal accent, report-language label parity, and 10-point `read_file` vision
+  QA checklist).
+- **New guarded isolated subagent `research-visualizer`
+  (`agents/research-visualizer.md`, `scripts/lib/guard.mjs`):**
+  isolated native subagent (`model: inherit`, `inheritMcp: false`,
+  `tools: [read_file, write_file, edit_file, run_command, generate_image]`)
+  deterministically contained by `PreToolUse` `research-guard` to
+  `render-html`, `nb3`, `export-html`, `copy-visual`, and `audit` subcommands
+  and strictly assigned report + `reports/visuals/<visualSlug>/` write scope.
+- **Zero-dependency visuals engine (`scripts/lib/visuals.mjs`,
+  `research-cli.mjs`, `fetch.mjs`, `dossier.mjs`):**
+  - `research-cli render-html`: validates standalone HTML/CSS/SVG strictly
+    offline (blocking external network URLs, `<iframe>`, network JS APIs, and
+    `../` escapes) and renders 2x Retina PNGs via cross-platform auto-discovered
+    headless Chrome/Chromium/Edge/Brave with an isolated temporary profile.
+  - `research-cli nb3`: zero-dependency pure-Node client for
+    `gemini-nano-banana-3` on the Interactions API (`Api-Revision: 2026-05-20`,
+    supporting `generate`, `transparent`, `svg`, `restyle`, `upscale`,
+    `--mask`, `--previous-interaction-id`, corporate `HTTPS_PROXY` via POST
+    body support in `fetch.mjs`, and bounded retries), with automatic fallback
+    to authenticated `gemini-api` CLI when `GEMINI_API_KEY` is unset.
+  - `research-cli copy-visual`: validates binary raster magic bytes
+    (`PNG`/`JPEG`/`WEBP`/`GIF`) and atomically copies `generate_image` outputs
+    into `reports/visuals/<visualSlug>/`.
+  - `research-cli export-html`: converts `reports/<title>.md` into a
+    self-contained, XSS-safe, print-ready, base64-inlined `reports/<title>.html`
+    with `<figure>` + `*Sources:*` `<figcaption>` pairing and path-traversal
+    protection.
+  - Unicode-safe `slugifyVisualDir()` and `visualsDir` / `visualsRelDir` /
+    `htmlReportPath` fields returned by `research-cli init` (plus
+    `hasHtmlReport` in `list`).
+- **Visual asset integrity checks (`scripts/lib/audit.mjs`):**
+  `research-cli audit` now verifies every local `![alt](visuals/...)` image
+  exists, is non-empty, and stays inside `reports/` (`missing_visual_asset`),
+  plus catches placeholder, unsafe-scheme, or grounding-redirect image sources.
+
+### Changed
+
+- **Coordinator skills (`deep-research`, `research-compare`):** added `visuals`
+  mode (`off` for `quick`/text-only, `auto` default for `standard`/`deep`/
+  `hybrid`, `on` when requested), invoking `research-visualizer` between
+  `research-writer` and the mandatory `research-cli audit` gate and re-exporting
+  HTML if audit fixes modify the report.
+- **CI (`.github/workflows/ci.yml`):** bumped `antigravity-meta-plugin-kit`
+  checkout pin from `v0.7.1` to `v0.8.0`.
+- **Docs & metadata:** updated `README.md`, `README.ru.md` (1:1 heading parity),
+  `plugins/antigravity-research-kit/README.md`, `SECURITY.md`, `plugin.json`,
+  and `test/manifest.test.mjs` (`4 skills, 4 agents, 1 hook`).
+
+### Fixed
+
+- Reworded placeholder rule in `agents/research-writer.md` to clear
+  `antigravity-meta-plugin-kit v0.8.0` `ship --strict` placeholder scanner with
+  zero warnings.
+
+### Backlog
+
+- Optional headless browser fallback integration for `js_rendered_spa` pages
+  when `chrome-devtools` MCP is explicitly enabled by the user.
+- Optional direct PDF export subcommand via headless Chromium `--print-to-pdf`
+  on top of `reports/<title>.html`.
+
 ## [0.2.0] — 2026-12-20
 
 Deterministic subagent security containment, pure-Node PDF & corporate proxy

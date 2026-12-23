@@ -16,13 +16,26 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
-export const GUARDED_SUBAGENT_TYPES = new Set(["research-scout", "research-verifier"]);
+export const GUARDED_SUBAGENT_TYPES = new Set([
+  "research-scout",
+  "research-verifier",
+  "research-visualizer",
+]);
 export const ALLOWED_CLI_SUBCOMMANDS = new Set([
   "fetch",
   "resolve",
   "source",
   "audit",
   "list",
+  "--help",
+  "-h",
+]);
+export const ALLOWED_VISUALIZER_CLI_SUBCOMMANDS = new Set([
+  "render-html",
+  "nb3",
+  "export-html",
+  "copy-visual",
+  "audit",
   "--help",
   "-h",
 ]);
@@ -219,7 +232,10 @@ function isAllowedNodeExecutable(bin) {
   }
 }
 
-export function validateResearchCommand(commandLine, { pluginRoot, homeDir = homedir() } = {}) {
+export function validateResearchCommand(
+  commandLine,
+  { pluginRoot, homeDir = homedir(), typeName = "research-scout" } = {},
+) {
   const parsed = tokenizeSafeShellCommand(commandLine);
   if (!parsed.ok) return parsed;
   const [bin, rawScript, subcmd] = parsed.tokens;
@@ -250,10 +266,12 @@ export function validateResearchCommand(commandLine, { pluginRoot, homeDir = hom
     };
   }
 
-  if (!subcmd || !ALLOWED_CLI_SUBCOMMANDS.has(subcmd)) {
+  const allowedSubcmds =
+    typeName === "research-visualizer" ? ALLOWED_VISUALIZER_CLI_SUBCOMMANDS : ALLOWED_CLI_SUBCOMMANDS;
+  if (!subcmd || !allowedSubcmds.has(subcmd)) {
     return {
       ok: false,
-      reason: `research-guard: subcommand "${subcmd || ""}" is not allowed for research subagents`,
+      reason: `research-guard: subcommand "${subcmd || ""}" is not allowed for ${typeName}`,
     };
   }
 
@@ -275,6 +293,61 @@ export function extractAssignedWriteScope(
   const text = String(prompt || "");
   const allowedFiles = new Set();
   const allowedDirs = new Set();
+
+  if (typeName === "research-visualizer") {
+    const recordVisualizerFile = (raw, explicit = false) => {
+      const abs = resolveCandidatePath(raw, cwd, workspacePaths);
+      if (!abs || !/\.(?:md|html)$/i.test(abs)) return;
+      if (isSensitivePath(abs, { homeDir })) return;
+      if (pluginRoot && isPathInside(abs, pluginRoot)) return;
+      const normSlash = abs.replace(/\\/g, "/");
+      if (/(?:^|\/)research_notes\//i.test(normSlash)) return;
+      const inReports = /(?:^|\/)reports\/[^/]+\.(?:md|html)$/i.test(normSlash);
+      if (inReports || explicit) {
+        allowedFiles.add(abs);
+        if (/\.md$/i.test(abs)) {
+          allowedFiles.add(abs.replace(/\.md$/i, ".html"));
+        }
+      }
+    };
+
+    const recordVisualizerDir = (raw) => {
+      const cleaned = String(raw || "").trim();
+      if (!cleaned || /\.(?:md|html|png|svg)$/i.test(cleaned)) return;
+      const abs = resolveCandidatePath(cleaned, cwd, workspacePaths);
+      if (!abs || isSensitivePath(abs, { homeDir })) return;
+      if (pluginRoot && isPathInside(abs, pluginRoot)) return;
+      allowedDirs.add(abs);
+    };
+
+    const visFileLabelRe =
+      /(?:report(?:\s+file)?\s+path|reportPath|html(?:\s+report)?\s+path|htmlReportPath|output(?:\s+file)?\s+path|target\s+file)\s*:\s*`?([^`"\n]+?\.(?:md|html))`?(?=\s|$|[),.])/gi;
+    for (const m of text.matchAll(visFileLabelRe)) {
+      recordVisualizerFile(m[1], true);
+    }
+
+    const visQuotedFileRe = /[`"']([^`"'\n]+?\.(?:md|html))[`"']/gi;
+    for (const m of text.matchAll(visQuotedFileRe)) {
+      recordVisualizerFile(m[1], false);
+    }
+
+    const visDirLabelRe =
+      /(?:visuals\s*dir(?:ectory)?|visualsDir)\s*:\s*`?([^`"\n]+?)`?(?=\s*$)/gim;
+    for (const m of text.matchAll(visDirLabelRe)) {
+      recordVisualizerDir(m[1]);
+    }
+
+    const visQuotedDirRe =
+      /[`"']((?:\/|[A-Za-z]:[\\/])?[^`"'\n]*?(?:^|[\\/])visuals(?:[\\/][^\\/\n`"']+)?)[`"']/gi;
+    for (const m of text.matchAll(visQuotedDirRe)) {
+      recordVisualizerDir(m[1]);
+    }
+
+    return {
+      allowedFiles: [...allowedFiles],
+      allowedDirs: [...allowedDirs],
+    };
+  }
 
   const recordCandidate = (raw, explicitOutput = false) => {
     const abs = resolveCandidatePath(raw, cwd, workspacePaths);
@@ -438,7 +511,9 @@ function recoverSessionFromParentTranscript(input, { pluginRoot, homeDir = homed
       for (let back = idx; back >= Math.max(0, idx - 6); back--) {
         const candidate = lines[back];
         if (!candidate.includes("invoke_subagent")) continue;
-        const typeMatch = candidate.match(/\\?"TypeName\\?"\s*:\s*\\?"(research-scout|research-verifier)\\?"/);
+        const typeMatch = candidate.match(
+          /\\?"TypeName\\?"\s*:\s*\\?"(research-scout|research-verifier|research-visualizer)\\?"/,
+        );
         if (!typeMatch) continue;
         const typeName = typeMatch[1];
         let prompt = "";
@@ -502,12 +577,39 @@ export function validateWriteTarget(targetPath, session, { input, homeDir = home
   if (isSensitivePath(canon, { homeDir })) {
     return { ok: false, reason: `research-guard: writing to sensitive path "${raw}" is blocked` };
   }
-  if (!/\.md$/i.test(canon)) {
-    return { ok: false, reason: `research-guard: research subagents may only write Markdown (.md) note files (blocked "${raw}")` };
-  }
 
   const allowedFiles = Array.isArray(session?.allowedFiles) ? session.allowedFiles : [];
   const allowedDirs = Array.isArray(session?.allowedDirs) ? session.allowedDirs : [];
+
+  if (session?.typeName === "research-visualizer") {
+    if (
+      /\.(?:md|html)$/i.test(canon) &&
+      allowedFiles.some((f) => normalizeForCompare(canonicalizePath(f)) === normalizeForCompare(canon))
+    ) {
+      return { ok: true };
+    }
+    if (/\.(?:html|svg)$/i.test(canon)) {
+      if (allowedDirs.some((d) => isPathInside(canon, d))) {
+        return { ok: true };
+      }
+      if (allowedDirs.length === 0) {
+        const roots = [cwd, ...workspacePaths, env?.DEEP_RESEARCH_DIR].filter(Boolean);
+        for (const r of roots) {
+          if (isPathInside(canon, join(r, "reports", "visuals"))) {
+            return { ok: true };
+          }
+        }
+      }
+    }
+    return {
+      ok: false,
+      reason: `research-guard: "${raw}" is outside the assigned report/visuals scope for research-visualizer`,
+    };
+  }
+
+  if (!/\.md$/i.test(canon)) {
+    return { ok: false, reason: `research-guard: research subagents may only write Markdown (.md) note files (blocked "${raw}")` };
+  }
 
   if (allowedFiles.some((f) => normalizeForCompare(canonicalizePath(f)) === normalizeForCompare(canon))) {
     return { ok: true };
@@ -589,7 +691,11 @@ export function handleGuardEvent(
 
   if (toolName === "run_command") {
     const cmdLine = String(args.CommandLine || args.command || "");
-    const check = validateResearchCommand(cmdLine, { pluginRoot, homeDir });
+    const check = validateResearchCommand(cmdLine, {
+      pluginRoot,
+      homeDir,
+      typeName: session.typeName,
+    });
     if (!check.ok) {
       return { decision: "deny", reason: check.reason };
     }
@@ -611,10 +717,19 @@ export function handleGuardEvent(
       const base = input.cwd || (Array.isArray(input.workspacePaths) && input.workspacePaths[0]) || process.cwd();
       const abs = isAbsolute(targetPath) ? targetPath : resolve(base, targetPath);
       if (isSensitivePath(abs, { homeDir })) {
-        return {
-          decision: "deny",
-          reason: `research-guard: reading sensitive/credential path "${targetPath}" is blocked in ${session.typeName}`,
-        };
+        const canon = canonicalizePath(abs);
+        const norm = canon.replace(/\\/g, "/");
+        const allowedVisualizerBrainImg =
+          session.typeName === "research-visualizer" &&
+          isPathInside(canon, join(homeDir, ".gemini", "antigravity-cli", "brain")) &&
+          !/\/\.system_generated(?:\/|$)/i.test(norm) &&
+          /\.(?:png|jpe?g|webp|gif)$/i.test(canon);
+        if (!allowedVisualizerBrainImg) {
+          return {
+            decision: "deny",
+            reason: `research-guard: reading sensitive/credential path "${targetPath}" is blocked in ${session.typeName}`,
+          };
+        }
       }
     }
     return {};
